@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude Private Vault encrypted media, temp decrypted previews, vault keys/metadata, and local database -->
+        <exclude domain="file" path="private_vault" />
+        <exclude domain="file" path="vault_temp" />
+        <exclude domain="sharedpref" path="mix_video_vault_secure_prefs.xml" />
+        <exclude domain="database" path="mix_video_database" />
+        <exclude domain="database" path="mix_video_database-wal" />
+        <exclude domain="database" path="mix_video_database-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude Private Vault files, Keystore-bound wrapped keys, and private history database from device transfer -->
+        <exclude domain="file" path="private_vault" />
+        <exclude domain="file" path="vault_temp" />
+        <exclude domain="sharedpref" path="mix_video_vault_secure_prefs.xml" />
+        <exclude domain="database" path="mix_video_database" />
+        <exclude domain="database" path="mix_video_database-wal" />
+        <exclude domain="database" path="mix_video_database-shm" />
+    </device-transfer>
+</data-extraction-rules>

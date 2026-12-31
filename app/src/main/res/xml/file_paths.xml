@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Expose only public external storage paths for sharing non-vault media files.
+         Internal app filesDir (private_vault) and cacheDir (vault_temp) are intentionally excluded. -->
+    <external-path
+        name="external_media"
+        path="." />
+    <external-media-path
+        name="app_external_media"
+        path="." />
+</paths>

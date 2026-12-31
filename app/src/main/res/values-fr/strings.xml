@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Mix Video</string>
+    <string name="notification_channel_music_name">Lecture musicale Mix Video</string>
+    <string name="notification_channel_music_desc">Commandes de lecture en arrière-plan et notifications de pochette</string>
+    <string name="action_previous">Précédent</string>
+    <string name="action_play">Lire</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_next">Suivant</string>
+    <string name="action_stop">Arrêter</string>
+</resources>

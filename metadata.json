@@ -1,0 +1,6 @@
+{
+  "name": "Mix Video",
+  "description": "Premium Android video and audio player with pure dark AMOLED theme, audio equalizer presets, gesture controls, and multi-language support",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

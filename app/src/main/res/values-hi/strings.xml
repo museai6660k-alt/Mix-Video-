@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Mix Video</string>
+    <string name="notification_channel_music_name">Mix Video संगीत प्लेबैक</string>
+    <string name="notification_channel_music_desc">बैकग्राउंड संगीत प्लेबैक नियंत्रण और एल्बम आर्ट सूचनाएं</string>
+    <string name="action_previous">पिछला</string>
+    <string name="action_play">चलाएं</string>
+    <string name="action_pause">रोकें</string>
+    <string name="action_next">अगला</string>
+    <string name="action_stop">बंद करें</string>
+</resources>

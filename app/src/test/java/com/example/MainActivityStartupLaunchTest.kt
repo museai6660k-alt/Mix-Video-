@@ -1,0 +1,92 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import android.view.View
+import android.view.ViewTreeObserver
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.preferences.AppPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
+class MainActivityStartupLaunchTest {
+
+    @Before
+    fun setUp() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        application.getSharedPreferences("mix_video_preferences", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        AppPreferences.reloadForTesting(application)
+    }
+
+    @Test
+    fun `MainActivity renders native splash on Frame 0 before Compose mounts and dismisses after 4000ms`() {
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            val activity = controller.create().start().resume().get()
+            val decorView = activity.window.decorView
+
+            // Immediately after onCreate/onStart/onResume, native splash is attached and Compose hasn't blocked startup
+            val overlay = decorView.findViewWithTag<View>("instant_splash_overlay")
+            assertNotNull("InstantSplashOverlay must be attached synchronously in onCreate", overlay)
+            assertEquals(View.VISIBLE, overlay.visibility)
+            assertEquals(1f, overlay.alpha, 0.01f)
+            assertFalse("Compose must not inflate synchronously during cold launch", activity.isComposeMountedForTest)
+
+            val title = overlay.findViewWithTag<TextView>("instant_splash_title")
+            val subtitle = overlay.findViewWithTag<TextView>("instant_splash_subtitle")
+            val badge = overlay.findViewWithTag<View>("instant_splash_logo_icon")
+            assertEquals("Mix Video", title.text.toString())
+            assertEquals("Video & Audio Players", subtitle.text.toString())
+            assertNotNull(badge)
+
+            // Capture exact Frame 0 state at the first PreDraw pass (when SplashScreen checks keepOnScreenCondition)
+            var preDrawCaptured = false
+            var firstFrameReadyAtPreDraw = false
+            var composeMountedAtPreDraw = true
+            decorView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                    preDrawCaptured = true
+                    firstFrameReadyAtPreDraw = activity.isFirstFrameReadyForTest
+                    composeMountedAtPreDraw = activity.isComposeMountedForTest
+                    return true
+                }
+            })
+
+            // Trigger first window layout + draw (Frame 0)
+            controller.visible()
+            assertTrue("Frame 0 PreDraw listener must fire", preDrawCaptured)
+            assertTrue("First frame must signal ready at Frame 0 PreDraw", firstFrameReadyAtPreDraw)
+            assertFalse("Compose must not block Frame 0 splash draw", composeMountedAtPreDraw)
+
+            // Advance past 170ms post-frame-0 delay: Compose mounts silently underneath splash
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+            assertTrue("Compose should mount quietly behind native splash after Frame 0", activity.isComposeMountedForTest)
+            assertNotNull("Native splash must remain visible while 4s animation runs", decorView.findViewWithTag<View>("instant_splash_overlay"))
+
+            // Still visible before 4000ms completes
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3500))
+            assertNotNull("Native splash must remain active until 4000ms completes", decorView.findViewWithTag<View>("instant_splash_overlay"))
+
+            // Advance past 4000ms + 280ms smooth fade-out
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+            assertNull("Native splash must be dismissed cleanly after 4000ms + fade-out", decorView.findViewWithTag<View>("instant_splash_overlay"))
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+}

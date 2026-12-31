@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Mix Video</string>
+    <string name="notification_channel_music_name">Mix Video Music Playback</string>
+    <string name="notification_channel_music_desc">Background music playback controls and album art notifications</string>
+    <string name="action_previous">Previous</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_next">Next</string>
+    <string name="action_stop">Stop</string>
+    <string name="take_screenshot">Take screenshot</string>
+    <string name="screenshot_saved">Screenshot saved to Gallery</string>
+    <string name="screenshot_failed">Could not save screenshot</string>
+</resources>

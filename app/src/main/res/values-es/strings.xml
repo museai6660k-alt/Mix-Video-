@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Mix Video</string>
+    <string name="notification_channel_music_name">Reproducción de música de Mix Video</string>
+    <string name="notification_channel_music_desc">Controles de reproducción en segundo plano y notificaciones con portada</string>
+    <string name="action_previous">Anterior</string>
+    <string name="action_play">Reproducir</string>
+    <string name="action_pause">Pausar</string>
+    <string name="action_next">Siguiente</string>
+    <string name="action_stop">Detener</string>
+</resources>
