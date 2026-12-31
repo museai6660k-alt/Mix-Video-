@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,7 +94,6 @@ import com.example.playback.AudioEqPreset
 import com.example.playback.AudioEqualizerState
 import com.example.playback.VideoEqPreset
 import com.example.playback.VideoEqualizerState
-import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.MixBlue
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.panel3DEnter
@@ -107,9 +107,9 @@ enum class EqualizerTab {
 }
 
 /**
- * Solid Premium White & Blue (non-glassmorphic) Video & Audio Equalizer dialog.
- * Responsive across 9:16 portrait and 16:9 landscape with independent Video/Audio reset
- * and custom preset management.
+ * Translucent black (non-glassmorphic) Video & Audio Equalizer panel matched to Player Settings.
+ * Centered vertically in 9:16 portrait and docked to the right side in 16:9 landscape so the
+ * video remains visible on the left and behind the panel.
  */
 @Composable
 fun PlayerEqualizerDialog(
@@ -129,15 +129,16 @@ fun PlayerEqualizerDialog(
     initialTab: EqualizerTab = EqualizerTab.VIDEO
 ) {
     BackHandler(onBack = onDismiss)
-    val theme = LocalThemeColors.current
-    val isDark = theme.isDark
 
-    // Solid Premium White & Blue palette (explicitly NO glassmorphism)
-    val panelSurface = if (isDark) theme.card else Color(0xFFFFFFFF)
-    val subtleSurface = if (isDark) theme.tonalSurface else Color(0xFFF3F6FB)
-    val borderColor = if (isDark) theme.border else Color(0xFFDDE6F2)
-    val textPrimary = if (isDark) theme.textPrimary else Color(0xFF0F172A)
-    val textSecondary = if (isDark) theme.textSecondary else Color(0xFF52637A)
+    // Flat translucent black palette matching Player Settings (explicitly NO glassmorphism or blur)
+    val panelSurface = PlayerPanelBackgroundColor
+    val saveDialogSurface = Color(0xE60B0F14)
+    val subtleSurface = PlayerPanelCardBackground
+    val borderColor = PlayerPanelBorder
+    val cardBorderColor = PlayerPanelCardBorder
+    val trackInactiveColor = Color(0x40FFFFFF)
+    val textPrimary = Color.White
+    val textSecondary = Color.White.copy(alpha = 0.72f)
     val accentBlue = MixBlue
 
     var selectedTab by remember { mutableStateOf(initialTab) }
@@ -149,7 +150,6 @@ fun PlayerEqualizerDialog(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99000000))
             .pointerInput(Unit) {
                 detectTapGestures {
                     if (!showSaveDialog) onDismiss()
@@ -161,47 +161,75 @@ fun PlayerEqualizerDialog(
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
 
-        val padStart = maxOf(14.dp, with(density) {
-            maxOf(
-                WindowInsets.navigationBars.getLeft(density, layoutDirection),
-                WindowInsets.displayCutout.getLeft(density, layoutDirection)
-            ).toDp()
-        } + 8.dp)
-        val padEnd = maxOf(14.dp, with(density) {
-            maxOf(
-                WindowInsets.navigationBars.getRight(density, layoutDirection),
-                WindowInsets.displayCutout.getRight(density, layoutDirection)
-            ).toDp()
-        } + 8.dp)
-        val padTop = maxOf(14.dp, with(density) {
-            maxOf(
-                WindowInsets.statusBars.getTop(density),
-                WindowInsets.displayCutout.getTop(density)
-            ).toDp()
-        } + 6.dp)
-        val padBottom = maxOf(14.dp, with(density) {
-            maxOf(
-                WindowInsets.navigationBars.getBottom(density),
-                WindowInsets.displayCutout.getBottom(density)
-            ).toDp()
-        } + 6.dp)
+        val navLeft = with(density) { WindowInsets.navigationBars.getLeft(density, layoutDirection).toDp() }
+        val navRight = with(density) { WindowInsets.navigationBars.getRight(density, layoutDirection).toDp() }
+        val cutoutLeft = with(density) { WindowInsets.displayCutout.getLeft(density, layoutDirection).toDp() }
+        val cutoutRight = with(density) { WindowInsets.displayCutout.getRight(density, layoutDirection).toDp() }
+        val cutoutTop = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
+        val cutoutBottom = with(density) { WindowInsets.displayCutout.getBottom(density).toDp() }
+        val topInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+        val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
 
-        val availWidth = (maxWidth - padStart - padEnd).coerceAtLeast(260.dp)
-        val availHeight = (maxHeight - padTop - padBottom).coerceAtLeast(240.dp)
-        val dialogMaxWidth = if (isLandscape) minOf(availWidth, 620.dp) else minOf(availWidth, 460.dp)
-        val dialogMaxHeight = if (isLandscape) minOf(availHeight, maxHeight * 0.92f) else minOf(availHeight, maxHeight * 0.85f)
+        // Dim lightly in portrait only; keep landscape video on the left completely unobstructed
+        if (!isLandscape) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66000000))
+            )
+        }
+
+        val panelModifier = if (isLandscape) {
+            // Landscape Mode (16:9): dock compact translucent black panel on the RIGHT edge
+            val panelStartSafeMargin = maxOf(12.dp, navLeft, cutoutLeft)
+            val panelEndMargin = maxOf(12.dp, navRight, cutoutRight)
+            val panelTopMargin = maxOf(8.dp, topInset, cutoutTop)
+            val panelBottomMargin = maxOf(8.dp, bottomInset, cutoutBottom)
+            val maxAllowedWidth = (maxWidth - panelEndMargin - panelStartSafeMargin).coerceAtLeast(0.dp)
+            val panelWidth = minOf(maxWidth * 0.45f, 380.dp)
+                .coerceAtLeast(minOf(310.dp, maxAllowedWidth))
+                .coerceAtMost(maxAllowedWidth)
+
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(
+                    top = panelTopMargin,
+                    bottom = panelBottomMargin,
+                    end = panelEndMargin
+                )
+                .width(panelWidth)
+                .fillMaxHeight()
+        } else {
+            // Portrait Mode (9:16): keep vertical Equalizer centered with balanced safe margins
+            val safeHorizontalMargin = maxOf(14.dp, navLeft, navRight, cutoutLeft, cutoutRight)
+            val availableWidth = (maxWidth - safeHorizontalMargin * 2).coerceAtLeast(0.dp)
+            val portraitPanelWidth = minOf(availableWidth, 400.dp)
+            val safeTopMargin = maxOf(20.dp, topInset + 8.dp, cutoutTop + 8.dp)
+            val safeBottomMargin = maxOf(20.dp, bottomInset + 8.dp, cutoutBottom + 8.dp)
+            val availableHeight = (maxHeight - safeTopMargin - safeBottomMargin).coerceAtLeast(200.dp)
+            val portraitMaxHeight = minOf(
+                availableHeight,
+                maxHeight * 0.85f
+            ).coerceAtLeast(200.dp)
+
+            Modifier
+                .align(Alignment.Center)
+                .padding(
+                    start = safeHorizontalMargin,
+                    end = safeHorizontalMargin,
+                    top = safeTopMargin,
+                    bottom = safeBottomMargin
+                )
+                .width(portraitPanelWidth)
+                .heightIn(max = portraitMaxHeight)
+        }
 
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(if (isLandscape) 16.dp else 20.dp),
             color = panelSurface,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 18.dp,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(start = padStart, end = padEnd, top = padTop, bottom = padBottom)
-                .widthIn(min = minOf(280.dp, availWidth), max = dialogMaxWidth)
-                .heightIn(max = dialogMaxHeight)
-                .fillMaxWidth()
+            shadowElevation = 12.dp,
+            modifier = panelModifier
                 .panel3DEnter()
                 .pointerInput(Unit) {
                     detectTapGestures { }
@@ -209,9 +237,11 @@ fun PlayerEqualizerDialog(
                 .testTag("equalizer_dialog_card")
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                modifier = (if (isLandscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .padding(
+                        horizontal = if (isLandscape) 12.dp else 16.dp,
+                        vertical = if (isLandscape) 8.dp else 14.dp
+                    )
             ) {
                 // Header
                 Row(
@@ -220,23 +250,23 @@ fun PlayerEqualizerDialog(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(if (isLandscape) 32.dp else 36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(accentBlue.copy(alpha = 0.12f)),
+                            .background(accentBlue.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_equalizer),
                             contentDescription = null,
                             tint = accentBlue,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = stringResource(R.string.equalizer_title),
                         color = textPrimary,
-                        fontSize = 18.sp,
+                        fontSize = if (isLandscape) 16.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
@@ -250,13 +280,13 @@ fun PlayerEqualizerDialog(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = stringResource(R.string.equalizer_close),
-                            tint = textSecondary,
-                            modifier = Modifier.size(22.dp)
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(if (isLandscape) 2.dp else 6.dp))
 
                 // Separate Video / Audio Segmented Tabs
                 Row(
@@ -265,7 +295,7 @@ fun PlayerEqualizerDialog(
                         .clip(RoundedCornerShape(14.dp))
                         .background(subtleSurface)
                         .border(1.dp, borderColor, RoundedCornerShape(14.dp))
-                        .padding(4.dp),
+                        .padding(if (isLandscape) 2.dp else 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     EqualizerTabButton(
@@ -292,15 +322,15 @@ fun PlayerEqualizerDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
                 // Scrollable Content Body
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
+                        .weight(1f, fill = isLandscape)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 10.dp)
                 ) {
                     if (selectedTab == EqualizerTab.VIDEO) {
                         VideoEqualizerTabContent(
@@ -308,9 +338,11 @@ fun PlayerEqualizerDialog(
                             customPresets = customVideoPresets,
                             accentBlue = accentBlue,
                             subtleSurface = subtleSurface,
-                            borderColor = borderColor,
+                            borderColor = cardBorderColor,
+                            trackInactiveColor = trackInactiveColor,
                             textPrimary = textPrimary,
                             textSecondary = textSecondary,
+                            compact = isLandscape,
                             onStateChange = onVideoStateChange,
                             onDeletePreset = onDeleteVideoPreset
                         )
@@ -320,18 +352,20 @@ fun PlayerEqualizerDialog(
                             customPresets = customAudioPresets,
                             accentBlue = accentBlue,
                             subtleSurface = subtleSurface,
-                            borderColor = borderColor,
+                            borderColor = cardBorderColor,
+                            trackInactiveColor = trackInactiveColor,
                             textPrimary = textPrimary,
                             textSecondary = textSecondary,
+                            compact = isLandscape,
                             onStateChange = onAudioStateChange,
                             onDeletePreset = onDeleteAudioPreset
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = borderColor, thickness = 1.dp)
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
+                HorizontalDivider(color = cardBorderColor, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(if (isLandscape) 4.dp else 10.dp))
 
                 // Bottom Action Bar: Independent Reset, Save Preset, Done
                 Row(
@@ -348,8 +382,12 @@ fun PlayerEqualizerDialog(
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, borderColor),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = subtleSurface,
+                            contentColor = textPrimary
+                        ),
+                        border = BorderStroke(1.dp, cardBorderColor),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -363,7 +401,7 @@ fun PlayerEqualizerDialog(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = null,
                             tint = textPrimary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -386,8 +424,12 @@ fun PlayerEqualizerDialog(
                             showSaveDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.55f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = accentBlue.copy(alpha = 0.14f),
+                            contentColor = accentBlue
+                        ),
+                        border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -398,7 +440,7 @@ fun PlayerEqualizerDialog(
                             imageVector = Icons.Filled.Add,
                             contentDescription = null,
                             tint = accentBlue,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -418,7 +460,7 @@ fun PlayerEqualizerDialog(
                             containerColor = accentBlue,
                             contentColor = Color.White
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = if (isLandscape) 12.dp else 14.dp, vertical = 8.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .press3D(Press3DStyle.BUTTON)
@@ -448,7 +490,7 @@ fun PlayerEqualizerDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = panelSurface,
+                    color = saveDialogSurface,
                     border = BorderStroke(1.dp, borderColor),
                     shadowElevation = 20.dp,
                     modifier = Modifier
@@ -620,8 +662,10 @@ private fun VideoEqualizerTabContent(
     accentBlue: Color,
     subtleSurface: Color,
     borderColor: Color,
+    trackInactiveColor: Color,
     textPrimary: Color,
     textSecondary: Color,
+    compact: Boolean,
     onStateChange: (VideoEqualizerState) -> Unit,
     onDeletePreset: (String) -> Unit
 ) {
@@ -659,7 +703,9 @@ private fun VideoEqualizerTabContent(
         }
     }
 
-    Spacer(modifier = Modifier.height(2.dp))
+    if (!compact) {
+        Spacer(modifier = Modifier.height(2.dp))
+    }
 
     EqualizerLabeledSlider(
         label = stringResource(R.string.equalizer_brightness),
@@ -675,8 +721,10 @@ private fun VideoEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "video_eq_slider_brightness"
     )
 
@@ -694,8 +742,10 @@ private fun VideoEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "video_eq_slider_contrast"
     )
 
@@ -713,8 +763,10 @@ private fun VideoEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "video_eq_slider_saturation"
     )
 
@@ -732,8 +784,10 @@ private fun VideoEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "video_eq_slider_hue"
     )
 
@@ -751,8 +805,10 @@ private fun VideoEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "video_eq_slider_sharpness"
     )
 }
@@ -764,8 +820,10 @@ private fun AudioEqualizerTabContent(
     accentBlue: Color,
     subtleSurface: Color,
     borderColor: Color,
+    trackInactiveColor: Color,
     textPrimary: Color,
     textSecondary: Color,
+    compact: Boolean,
     onStateChange: (AudioEqualizerState) -> Unit,
     onDeletePreset: (String) -> Unit
 ) {
@@ -823,7 +881,7 @@ private fun AudioEqualizerTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = if (compact) 8.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -833,7 +891,7 @@ private fun AudioEqualizerTabContent(
                     freqLabel = freqLabel,
                     valueDb = bandDb,
                     accentBlue = accentBlue,
-                    trackInactiveColor = borderColor,
+                    trackInactiveColor = trackInactiveColor,
                     textPrimary = textPrimary,
                     textSecondary = textSecondary,
                     onValueChange = { newDb ->
@@ -874,8 +932,10 @@ private fun AudioEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "audio_eq_slider_bass_boost"
     )
 
@@ -896,8 +956,10 @@ private fun AudioEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "audio_eq_slider_treble"
     )
 
@@ -919,8 +981,10 @@ private fun AudioEqualizerTabContent(
         accentBlue = accentBlue,
         subtleSurface = subtleSurface,
         borderColor = borderColor,
+        trackInactiveColor = trackInactiveColor,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+        compact = compact,
         testTag = "audio_eq_slider_balance"
     )
 }
@@ -995,8 +1059,10 @@ private fun EqualizerLabeledSlider(
     accentBlue: Color,
     subtleSurface: Color,
     borderColor: Color,
+    trackInactiveColor: Color,
     textPrimary: Color,
     textSecondary: Color,
+    compact: Boolean,
     testTag: String
 ) {
     Surface(
@@ -1008,7 +1074,7 @@ private fun EqualizerLabeledSlider(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1040,12 +1106,12 @@ private fun EqualizerLabeledSlider(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(accentBlue.copy(alpha = 0.12f))
+                        .background(accentBlue.copy(alpha = 0.22f))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = valueText,
-                        color = accentBlue,
+                        color = textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("${testTag}_value")
@@ -1060,7 +1126,7 @@ private fun EqualizerLabeledSlider(
                 colors = SliderDefaults.colors(
                     thumbColor = accentBlue,
                     activeTrackColor = accentBlue,
-                    inactiveTrackColor = borderColor
+                    inactiveTrackColor = trackInactiveColor
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

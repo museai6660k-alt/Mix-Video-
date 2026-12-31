@@ -113,25 +113,25 @@ fun ABRepeatIcon(
     }
 
     Box(
-        modifier = modifier.size(width = 24.dp, height = 22.dp),
+        modifier = modifier.size(20.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
-            val stroke = 1.6.dp.toPx()
-            val arrowLen = 3.2.dp.toPx()
-            val arrowH = 2.4.dp.toPx()
-            val topY = 2.6.dp.toPx()
-            val bottomY = h - 2.6.dp.toPx()
-            val leftX = 2.0.dp.toPx()
-            val rightX = w - 2.0.dp.toPx()
+            val stroke = 1.45.dp.toPx()
+            val arrowLen = 2.8.dp.toPx()
+            val arrowH = 2.0.dp.toPx()
+            val topY = 3.8.dp.toPx()
+            val bottomY = h - 3.8.dp.toPx()
+            val leftX = 1.6.dp.toPx()
+            val rightX = w - 1.6.dp.toPx()
 
             // Top horizontal bar curving down slightly on the left, arrow pointing right
             val topPath = Path().apply {
-                moveTo(leftX, topY + 2.5.dp.toPx())
-                quadraticTo(leftX, topY, leftX + 2.5.dp.toPx(), topY)
-                lineTo(rightX - 1.2.dp.toPx(), topY)
+                moveTo(leftX, topY + 2.0.dp.toPx())
+                quadraticTo(leftX, topY, leftX + 2.0.dp.toPx(), topY)
+                lineTo(rightX - 1.0.dp.toPx(), topY)
             }
             drawPath(
                 path = topPath,
@@ -152,9 +152,9 @@ fun ABRepeatIcon(
 
             // Bottom horizontal bar curving up slightly on the right, arrow pointing left
             val bottomPath = Path().apply {
-                moveTo(rightX, bottomY - 2.5.dp.toPx())
-                quadraticTo(rightX, bottomY, rightX - 2.5.dp.toPx(), bottomY)
-                lineTo(leftX + 1.2.dp.toPx(), bottomY)
+                moveTo(rightX, bottomY - 2.0.dp.toPx())
+                quadraticTo(rightX, bottomY, rightX - 2.0.dp.toPx(), bottomY)
+                lineTo(leftX + 1.0.dp.toPx(), bottomY)
             }
             drawPath(
                 path = bottomPath,
@@ -176,8 +176,8 @@ fun ABRepeatIcon(
             if (phase == ABRepeatPhase.ACTIVE) {
                 drawRoundRect(
                     color = tint.copy(alpha = 0.22f),
-                    topLeft = Offset(0.5.dp.toPx(), 5.2.dp.toPx()),
-                    size = Size(w - 1.dp.toPx(), h - 10.4.dp.toPx()),
+                    topLeft = Offset(0.5.dp.toPx(), 5.5.dp.toPx()),
+                    size = Size(w - 1.dp.toPx(), h - 11.dp.toPx()),
                     cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
                 )
             }
@@ -186,8 +186,8 @@ fun ABRepeatIcon(
         Text(
             text = label,
             color = tint,
-            fontSize = if (phase == ABRepeatPhase.POINT_A_SET) 9.5.sp else 7.8.sp,
-            lineHeight = 9.sp,
+            fontSize = if (phase == ABRepeatPhase.POINT_A_SET) 8.2.sp else 6.8.sp,
+            lineHeight = 8.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.2).sp,
             maxLines = 1,

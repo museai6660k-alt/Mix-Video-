@@ -173,6 +173,12 @@ class PlayerRightControlsAlignmentTest {
         assertTrue("Rotate baseline mismatch", abs(rotateCenterY - muteCenterY) <= 0.5f)
         assertTrue("Fullscreen baseline mismatch", abs(fullscreenCenterY - muteCenterY) <= 0.5f)
 
+        // All five controls share identical 48dp x 48dp touch boxes
+        listOf(muteBounds, abRepeatBounds, speedBounds, rotateBounds, fullscreenBounds).forEach { b ->
+            assertEquals("Control width must be uniform 48dp", 48f, b.right.value - b.left.value, 0.5f)
+            assertEquals("Control height must be uniform 48dp", 48f, b.bottom.value - b.top.value, 0.5f)
+        }
+
         // Compact vertical gap between progress bar track center and bottom controls center (~29dp vs old 44dp)
         val sliderCenterY = (sliderBounds.top.value + sliderBounds.bottom.value) / 2f
         val verticalCenterGap = muteCenterY - sliderCenterY

@@ -334,7 +334,43 @@ class PlayerEqualizerAndSideControlsTest {
 
         val card = composeRule.onNodeWithTag("equalizer_dialog_card").assertIsDisplayed().getUnclippedBoundsInRoot()
         val done = composeRule.onNodeWithTag("equalizer_done_button").assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("Landscape dialog card must fit within 780dp width", card.right.value <= 780f && card.left.value >= 0f)
+        val brightness = composeRule.onNodeWithTag("video_eq_slider_brightness").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Landscape equalizer panel must dock on right side (left=${card.left.value}, right=${card.right.value})", card.right.value >= 756f && card.left.value >= 380f)
+        assertTrue("Landscape equalizer panel width must stay compact (<=380dp)", (card.right.value - card.left.value) <= 381f)
+        assertTrue("First slider must remain visible without needing to guess/scroll", brightness.bottom.value <= done.top.value + 1f)
         assertTrue("Landscape Done button must sit inside dialog card", done.bottom.value <= card.bottom.value + 1f)
+    }
+
+    @Test
+    fun `equalizer dialog stays vertically centered with balanced margins in portrait`() {
+        composeRule.setContent {
+            MixVideoTheme {
+                PlayerEqualizerDialog(
+                    videoState = VideoEqualizerState(),
+                    audioState = AudioEqualizerState(),
+                    customVideoPresets = emptyList(),
+                    customAudioPresets = emptyList(),
+                    onVideoStateChange = {},
+                    onAudioStateChange = {},
+                    onResetVideo = {},
+                    onResetAudio = {},
+                    onSaveVideoPreset = {},
+                    onDeleteVideoPreset = {},
+                    onSaveAudioPreset = {},
+                    onDeleteAudioPreset = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        val backdrop = composeRule.onNodeWithTag("equalizer_dialog_backdrop").getUnclippedBoundsInRoot()
+        val card = composeRule.onNodeWithTag("equalizer_dialog_card").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val leftMargin = card.left.value - backdrop.left.value
+        val rightMargin = backdrop.right.value - card.right.value
+        assertTrue("Portrait equalizer left/right margins must be balanced (L=$leftMargin, R=$rightMargin)", abs(leftMargin - rightMargin) <= 1.5f)
+        assertTrue("Portrait equalizer must keep >=14dp horizontal margin", leftMargin >= 13.5f && rightMargin >= 13.5f)
+        val centerY = (card.top.value + card.bottom.value) / 2f
+        val backdropCenterY = (backdrop.top.value + backdrop.bottom.value) / 2f
+        assertTrue("Portrait equalizer must be vertically centered near $backdropCenterY (got $centerY)", abs(centerY - backdropCenterY) <= 2f)
     }
 }

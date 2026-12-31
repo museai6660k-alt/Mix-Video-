@@ -872,15 +872,14 @@ fun PlayerControlsOverlay(
                                 )
                             }
 
-                            // Playback Speed button - Compact circular pill opening speed-only options
+                            // Playback Speed button - fixed 48dp slot matching all other bottom controls
                             Box(
                                 modifier = Modifier
+                                    .size(48.dp)
                                     .press3D(Press3DStyle.ICON)
                                     .testTag("player_speed_button")
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onOpenSpeedSelector)
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    .clickable(onClick = onOpenSpeedSelector),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -893,7 +892,7 @@ fun PlayerControlsOverlay(
                                 )
                             }
 
-                            // Screen Rotation with instant touch response
+                            // Screen Rotation optically matched to Volume, A-B, Speed, and Fullscreen
                             IconButton(
                                 onClick = onToggleOrientation,
                                 modifier = Modifier
@@ -905,11 +904,11 @@ fun PlayerControlsOverlay(
                                     imageVector = Icons.Filled.ScreenRotation,
                                     contentDescription = strings.rotation,
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
-                            // Fullscreen with instant touch response
+                            // Fullscreen optically matched to Volume, A-B, Speed, and Rotate
                             IconButton(
                                 onClick = onToggleFullscreen,
                                 modifier = Modifier
@@ -921,7 +920,7 @@ fun PlayerControlsOverlay(
                                     imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                     contentDescription = strings.fullscreen,
                                     tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(27.dp)
                                 )
                             }
                         }
