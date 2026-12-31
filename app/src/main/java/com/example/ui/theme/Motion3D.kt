@@ -6,7 +6,6 @@ import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -49,17 +48,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private val SmoothDecelEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val PressDownHighSpec = tween<Float>(durationMillis = 55, easing = FastOutSlowInEasing)
-private val PressDownLowSpec = tween<Float>(durationMillis = 42, easing = FastOutSlowInEasing)
+private val PressDownHighSpec = tween<Float>(durationMillis = 58, easing = FastOutSlowInEasing)
+private val PressDownLowSpec = tween<Float>(durationMillis = 44, easing = FastOutSlowInEasing)
 private val ReleaseSpringHighSpec = spring<Float>(
-    dampingRatio = 0.68f,
-    stiffness = 950f
+    dampingRatio = 0.92f,
+    stiffness = 1000f
 )
-private val ReleaseSpringMidSpec = spring<Float>(
-    dampingRatio = 0.78f,
-    stiffness = 1150f
-)
-private val ReleaseLowSpec = tween<Float>(durationMillis = 75, easing = FastOutSlowInEasing)
+private val ReleaseSpringMidSpec = tween<Float>(durationMillis = 120, easing = SmoothDecelEasing)
+private val ReleaseLowSpec = tween<Float>(durationMillis = 85, easing = SmoothDecelEasing)
 
 /**
  * Hardware-adaptive motion fidelity tier.
@@ -185,12 +181,12 @@ enum class Press3DStyle(
     val pressedRotationX: Float,
     val pressedTranslationYDp: Float
 ) {
-    BUTTON(pressedScale = 0.945f, pressedRotationX = 4.5f, pressedTranslationYDp = 1.2f),
-    ICON(pressedScale = 0.89f, pressedRotationX = 3.5f, pressedTranslationYDp = 0.7f),
-    CARD(pressedScale = 0.978f, pressedRotationX = 2.6f, pressedTranslationYDp = 0.9f),
-    MENU_ITEM(pressedScale = 0.968f, pressedRotationX = 2.2f, pressedTranslationYDp = 0.6f),
-    PRIMARY_FAB(pressedScale = 0.92f, pressedRotationX = 5.0f, pressedTranslationYDp = 1.3f),
-    NAV_TAB(pressedScale = 0.91f, pressedRotationX = 4.0f, pressedTranslationYDp = 0.8f)
+    BUTTON(pressedScale = 0.948f, pressedRotationX = 2.4f, pressedTranslationYDp = 1.0f),
+    ICON(pressedScale = 0.94f, pressedRotationX = 1.8f, pressedTranslationYDp = 0.6f),
+    CARD(pressedScale = 0.968f, pressedRotationX = 1.6f, pressedTranslationYDp = 0.8f),
+    MENU_ITEM(pressedScale = 0.968f, pressedRotationX = 1.4f, pressedTranslationYDp = 0.5f),
+    PRIMARY_FAB(pressedScale = 0.94f, pressedRotationX = 2.6f, pressedTranslationYDp = 1.1f),
+    NAV_TAB(pressedScale = 0.942f, pressedRotationX = 2.0f, pressedTranslationYDp = 0.7f)
 }
 
 fun themeMotionShadowColor(theme: AppThemeColors): Color =
@@ -386,13 +382,13 @@ private class Press3DNode(
             }
             anim.animateTo(targetValue = target, animationSpec = spec) {
                 progress = value
-                invalidatePlacement()
+                if (isAttached) invalidatePlacement()
             }
             progress = anim.value
             if (target == 0f && kotlin.math.abs(progress) < 0.001f) {
                 progress = 0f
             }
-            invalidatePlacement()
+            if (isAttached) invalidatePlacement()
         }
     }
 
@@ -431,7 +427,7 @@ private class Press3DNode(
                         spotShadowColor = themeMotionSpotColor(theme)
                     }
                 } else {
-                    val scaleDepthFactor = if (tier == MotionPerformanceTier.LOW) 0.55f else 1f
+                    val scaleDepthFactor = if (tier == MotionPerformanceTier.LOW) 0.7f else 1f
                     val scale = 1f - (1f - style.pressedScale) * scaleDepthFactor * p
                     scaleX = scale
                     scaleY = scale
@@ -442,12 +438,11 @@ private class Press3DNode(
                     }
                     when (tier) {
                         MotionPerformanceTier.HIGH -> {
-                            cameraDistance = 14f * density
+                            cameraDistance = 16f * density
                             rotationX = style.pressedRotationX * tiltDirection * p
                         }
                         MotionPerformanceTier.MID -> {
-                            cameraDistance = 14f * density
-                            rotationX = style.pressedRotationX * 0.55f * tiltDirection * p
+                            rotationX = 0f
                         }
                         MotionPerformanceTier.LOW, MotionPerformanceTier.REDUCED -> {
                             rotationX = 0f

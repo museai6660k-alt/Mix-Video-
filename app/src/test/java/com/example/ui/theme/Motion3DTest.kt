@@ -317,4 +317,41 @@ class Motion3DTest {
             }
         }
     }
+
+    @Test
+    fun `all Press3DStyle presets stay within subtle scale range`() {
+        Press3DStyle.entries.forEach { style ->
+            assertTrue(
+                "${style.name}.pressedScale (${style.pressedScale}) should be in 0.94..0.97",
+                style.pressedScale in 0.94f..0.97f
+            )
+        }
+    }
+
+    @Test
+    fun `press3D handles rapid repeated taps without dropping clicks`() {
+        var clickCount = 0
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReducedMotion provides false,
+                LocalMotionTier provides MotionPerformanceTier.HIGH
+            ) {
+                Button(
+                    onClick = { clickCount++ },
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.BUTTON)
+                        .testTag("rapid_tap_button")
+                ) {
+                    Text("Rapid")
+                }
+            }
+        }
+
+        val node = composeRule.onNodeWithTag("rapid_tap_button")
+        repeat(5) {
+            node.performClick()
+        }
+        composeRule.waitForIdle()
+        assertEquals(5, clickCount)
+    }
 }

@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -90,13 +92,27 @@ fun SplashScreen(
             colors = listOf(SplashElectricBlue, SplashRoyalBlue, SplashRoyalBlueDeep)
         )
     }
-    val ambientShadow = remember { SplashRoyalBlueDeep.copy(alpha = 0.35f) }
-    val spotShadow = remember { SplashRoyalBlue.copy(alpha = 0.45f) }
-    val haloBrushStops = remember {
-        arrayOf(
-            0f to SplashLightBlue.copy(alpha = 0.92f),
-            0.55f to SplashLightBlue.copy(alpha = 0.45f),
-            1f to Color.Transparent
+    // Cached unit-radius brushes (drawn at origin via translate/scale): zero per-frame allocations.
+    val unitHaloBrush = remember {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0f to SplashLightBlue.copy(alpha = 0.88f),
+                0.55f to SplashLightBlue.copy(alpha = 0.42f),
+                1f to Color.Transparent
+            ),
+            center = Offset.Zero,
+            radius = 100f
+        )
+    }
+    val unitBadgeShadowBrush = remember {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0f to SplashRoyalBlueDeep.copy(alpha = 0.26f),
+                0.62f to SplashRoyalBlue.copy(alpha = 0.10f),
+                1f to Color.Transparent
+            ),
+            center = Offset.Zero,
+            radius = 100f
         )
     }
     val sweepBrush = remember {
@@ -143,8 +159,8 @@ fun SplashScreen(
     val p = timeline.value
     val logoAlpha = if (tier == MotionPerformanceTier.REDUCED) 1f else composeSmoothStep(0.48f, 0.70f, p)
     val logoSettle = if (tier == MotionPerformanceTier.REDUCED) 1f else composeSmoothStep(0.48f, 0.84f, p)
-    val microPeak = if (tier == MotionPerformanceTier.REDUCED) 0f else (sin(logoSettle * PI) * 0.018).toFloat()
-    val logoScale = composeLerp(0.78f, 1f, logoSettle) + microPeak
+    val microPeak = if (tier == MotionPerformanceTier.REDUCED) 0f else (sin(logoSettle * PI) * 0.015).toFloat()
+    val logoScale = composeLerp(0.80f, 1f, logoSettle) + microPeak
     val textProgress = if (tier == MotionPerformanceTier.REDUCED) 1f else composeSmoothStep(0.65f, 0.90f, p)
 
     val showStage6Loader = animationFinished && !isHomeContentReady
@@ -156,7 +172,7 @@ fun SplashScreen(
             .testTag("splash_screen"),
         contentAlignment = Alignment.Center
     ) {
-        // GPU Canvas for Stage 1 (Blue Energy Ignition), Stage 2 (3D Energy Ring), Stage 3 (Light Streaks)
+        // GPU 2.5D Canvas for Stage 1 (Blue Energy Ignition), Stage 2 (2.5D Energy Ring), Stage 3 (Light Streaks)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -169,44 +185,46 @@ fun SplashScreen(
             val badgeRadius = 39.dp.toPx()
 
             if (tier == MotionPerformanceTier.REDUCED || p >= 0.995f) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = haloBrushStops,
-                        center = Offset(cx, cy),
-                        radius = badgeRadius * 1.65f
-                    ),
-                    radius = badgeRadius * 1.65f,
-                    center = Offset(cx, cy),
-                    alpha = 0.7f
-                )
+                translate(left = cx, top = cy) {
+                    val haloUnitScale = (badgeRadius * 1.55f) / 100f
+                    scale(scale = haloUnitScale, pivot = Offset.Zero) {
+                        drawCircle(brush = unitHaloBrush, radius = 100f, center = Offset.Zero, alpha = 0.7f)
+                    }
+                    translate(top = 6.dp.toPx()) {
+                        val shadowUnitScale = (badgeRadius * 1.24f) / 100f
+                        scale(scale = shadowUnitScale, pivot = Offset.Zero) {
+                            drawCircle(brush = unitBadgeShadowBrush, radius = 100f, center = Offset.Zero, alpha = 0.7f)
+                        }
+                    }
+                }
                 return@Canvas
             }
 
-            // Ambient #EAF4FF halo
+            // Ambient #EAF4FF halo using cached unit brush scaled cleanly on GPU
             val haloAlpha = composeSmoothStep(0.01f, 0.14f, p) *
-                (1f - 0.32f * composeSmoothStep(0.70f, 0.98f, p))
-            val haloScale = 0.25f + 0.85f * composeSmoothStep(0.02f, 0.58f, p)
+                (1f - 0.28f * composeSmoothStep(0.70f, 0.98f, p))
+            val haloScale = 0.28f + 0.72f * composeSmoothStep(0.02f, 0.56f, p)
             if (haloAlpha > 0.01f) {
-                val r = maxRingRadius * 1.75f * haloScale
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = haloBrushStops,
-                        center = Offset(cx, cy),
-                        radius = r.coerceAtLeast(1f)
-                    ),
-                    radius = r,
-                    center = Offset(cx, cy),
-                    alpha = haloAlpha
-                )
+                val unitScale = (maxRingRadius * 1.65f * haloScale) / 100f
+                translate(left = cx, top = cy) {
+                    scale(scale = unitScale, pivot = Offset.Zero) {
+                        drawCircle(
+                            brush = unitHaloBrush,
+                            radius = 100f,
+                            center = Offset.Zero,
+                            alpha = haloAlpha
+                        )
+                    }
+                }
             }
 
             // Stage 1: Blue energy point expanding cleanly from white
-            val pointAlpha = composeSmoothStep(0.0f, 0.09f, p) * (1f - composeSmoothStep(0.16f, 0.30f, p))
+            val pointAlpha = composeSmoothStep(0.0f, 0.09f, p) * (1f - composeSmoothStep(0.16f, 0.29f, p))
             if (pointAlpha > 0.01f) {
-                val ptR = composeLerp(2.5.dp.toPx(), 11.dp.toPx(), composeSmoothStep(0.0f, 0.22f, p))
+                val ptR = composeLerp(2.5.dp.toPx(), 10.5.dp.toPx(), composeSmoothStep(0.0f, 0.22f, p))
                 drawCircle(
-                    color = SplashRoyalBlue.copy(alpha = 0.45f * pointAlpha),
-                    radius = ptR * 1.75f,
+                    color = SplashRoyalBlue.copy(alpha = 0.42f * pointAlpha),
+                    radius = ptR * 1.65f,
                     center = Offset(cx, cy)
                 )
                 drawCircle(
@@ -216,7 +234,7 @@ fun SplashScreen(
                 )
             }
 
-            // Stage 1 -> Stage 2: 3D tilted rotating energy ring
+            // Stage 1 -> Stage 2: Lightweight GPU 2.5D tilted rotating energy ring
             val ringExpand = composeSmoothStep(0.06f, 0.26f, p)
             val ringAlpha = composeSmoothStep(0.06f, 0.16f, p) * (1f - composeSmoothStep(0.54f, 0.72f, p))
             val ringR = composeLerp(6.dp.toPx(), maxRingRadius, ringExpand)
@@ -225,130 +243,133 @@ fun SplashScreen(
                 val perspectiveYScale = if (tier == MotionPerformanceTier.LOW) {
                     0.82f
                 } else {
-                    composeLerp(0.42f, 0.88f, tiltPhase)
+                    composeLerp(0.46f, 0.88f, tiltPhase)
                 }
-                val yawTiltDeg = if (tier == MotionPerformanceTier.LOW) 0f else composeLerp(-16f, 12f, tiltPhase)
-                val spinDeg = p * 480f
+                val yawTiltDeg = if (tier == MotionPerformanceTier.LOW) 0f else composeLerp(-18f, 14f, tiltPhase)
+                val spinDeg = p * 460f
 
-                // Soft elliptical shadow beneath 3D ring on HIGH/MID
                 if (tier == MotionPerformanceTier.HIGH || tier == MotionPerformanceTier.MID) {
-                    val sw = ringR * 1.92f
-                    val sh = ringR * 0.44f
+                    val sw = ringR * 1.88f
+                    val sh = ringR * 0.40f
                     drawOval(
-                        color = SplashRoyalBlueDeep.copy(alpha = 0.14f * ringAlpha * tiltPhase),
-                        topLeft = Offset(cx - sw * 0.5f, cy + ringR * 0.85f - sh * 0.5f),
+                        color = SplashRoyalBlueDeep.copy(alpha = 0.12f * ringAlpha * tiltPhase),
+                        topLeft = Offset(cx - sw * 0.5f, cy + ringR * 0.86f - sh * 0.5f),
                         size = Size(sw, sh)
                     )
                 }
 
-                val rx = ringR
-                val ry = ringR * perspectiveYScale
-                val ovalTopLeft = Offset(cx - rx, cy - ry)
-                val ovalSize = Size(rx * 2f, ry * 2f)
-
-                rotate(degrees = yawTiltDeg, pivot = Offset(cx, cy)) {
-                    drawOval(
-                        color = SplashLightBlue.copy(alpha = 0.75f * ringAlpha),
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
-                        style = Stroke(width = 11.dp.toPx())
-                    )
-                    drawOval(
-                        brush = sweepBrush,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
-                        alpha = ringAlpha,
-                        style = Stroke(width = 4.2.dp.toPx())
-                    )
-                    if (tier != MotionPerformanceTier.LOW) {
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.84f * ringAlpha),
-                            startAngle = spinDeg - 28f,
-                            sweepAngle = 68f,
-                            useCenter = false,
-                            topLeft = ovalTopLeft,
-                            size = ovalSize,
-                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = SplashLightBlue.copy(alpha = 0.75f * ringAlpha),
-                            startAngle = spinDeg + 152f,
-                            sweepAngle = 44f,
-                            useCenter = false,
-                            topLeft = ovalTopLeft,
-                            size = ovalSize,
-                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                        )
+                // Pure 2.5D GPU transform stack: rotate(yaw) -> scale(1, yScale) -> rotate(spin) -> drawCircle
+                translate(left = cx, top = cy) {
+                    rotate(degrees = yawTiltDeg, pivot = Offset.Zero) {
+                        scale(scaleX = 1f, scaleY = perspectiveYScale, pivot = Offset.Zero) {
+                            rotate(degrees = spinDeg, pivot = Offset.Zero) {
+                                drawCircle(
+                                    color = SplashLightBlue.copy(alpha = 0.65f * ringAlpha),
+                                    radius = ringR,
+                                    center = Offset.Zero,
+                                    style = Stroke(width = 9.5.dp.toPx())
+                                )
+                                drawCircle(
+                                    brush = sweepBrush,
+                                    radius = ringR,
+                                    center = Offset.Zero,
+                                    alpha = ringAlpha,
+                                    style = Stroke(width = 4.0.dp.toPx())
+                                )
+                                if (tier != MotionPerformanceTier.LOW) {
+                                    val arcTopLeft = Offset(-ringR, -ringR)
+                                    val arcSize = Size(ringR * 2f, ringR * 2f)
+                                    drawArc(
+                                        color = Color.White.copy(alpha = 0.82f * ringAlpha),
+                                        startAngle = -28f,
+                                        sweepAngle = 64f,
+                                        useCenter = false,
+                                        topLeft = arcTopLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                    drawArc(
+                                        color = SplashLightBlue.copy(alpha = 0.72f * ringAlpha),
+                                        startAngle = 152f,
+                                        sweepAngle = 40f,
+                                        useCenter = false,
+                                        topLeft = arcTopLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Stage 3: Cinematic orbital light streaks converging into center logo
+            // Stage 3: Lightweight orbital light streaks converging into center logo
             val streakAlpha = composeSmoothStep(0.32f, 0.42f, p) * (1f - composeSmoothStep(0.64f, 0.76f, p))
             if (streakAlpha > 0.01f) {
                 val streakCount = when (tier) {
-                    MotionPerformanceTier.HIGH -> 6
+                    MotionPerformanceTier.HIGH -> 5
                     MotionPerformanceTier.MID -> 4
                     MotionPerformanceTier.LOW -> 2
                     MotionPerformanceTier.REDUCED -> 0
                 }
                 val converge = composeSmoothStep(0.35f, 0.68f, p)
-                val orbitShift = composeSmoothStep(0.32f, 0.72f, p) * 2.6f * PI.toFloat()
+                val orbitShift = composeSmoothStep(0.32f, 0.72f, p) * 2.5f * PI.toFloat()
                 val tiltCompress = composeLerp(0.68f, 0.96f, converge)
+                val invCount = (2f * PI.toFloat()) / streakCount.coerceAtLeast(1)
+                val glowWidth = 5.5.dp.toPx()
+                val coreWidth = 2.8.dp.toPx()
+                val sparkRadius = 2.5.dp.toPx()
 
                 for (i in 0 until streakCount) {
-                    val baseAngle = i * (2f * PI.toFloat() / streakCount)
-                    val headAngle = baseAngle + orbitShift
-                    val headR = composeLerp(maxRingRadius, 5.dp.toPx(), converge)
+                    val headAngle = (i * invCount) + orbitShift
+                    val headR = composeLerp(maxRingRadius, 6.dp.toPx(), converge)
                     val hx = cx + cos(headAngle) * headR
                     val hy = cy + sin(headAngle) * headR * tiltCompress
 
-                    val tailAngle = headAngle - composeLerp(0.75f, 0.28f, converge)
-                    val tailR = (headR + composeLerp(6.dp.toPx(), 24.dp.toPx(), converge))
-                        .coerceAtMost(maxRingRadius * 1.15f)
+                    val tailAngle = headAngle - composeLerp(0.72f, 0.26f, converge)
+                    val tailR = (headR + composeLerp(6.dp.toPx(), 22.dp.toPx(), converge))
+                        .coerceAtMost(maxRingRadius * 1.12f)
                     val tx = cx + cos(tailAngle) * tailR
                     val ty = cy + sin(tailAngle) * tailR * tiltCompress
 
-                    val mx = cx + cos((headAngle + tailAngle) * 0.5f) * (headR + tailR) * 0.52f
-                    val my = cy + sin((headAngle + tailAngle) * 0.5f) * (headR + tailR) * 0.52f * tiltCompress
-
-                    val glowWidth = 7.dp.toPx()
-                    val coreWidth = 3.2.dp.toPx()
                     val coreColor = if (i % 2 == 0) SplashElectricBlue else SplashRoyalBlue
 
                     drawLine(
-                        color = SplashLightBlue.copy(alpha = 0.65f * streakAlpha),
+                        color = SplashLightBlue.copy(alpha = 0.56f * streakAlpha),
                         start = Offset(tx, ty),
-                        end = Offset(mx, my),
-                        strokeWidth = glowWidth,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = SplashLightBlue.copy(alpha = 0.65f * streakAlpha),
-                        start = Offset(mx, my),
                         end = Offset(hx, hy),
                         strokeWidth = glowWidth,
                         cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = coreColor.copy(alpha = 0.95f * streakAlpha),
+                        color = coreColor.copy(alpha = 0.94f * streakAlpha),
                         start = Offset(tx, ty),
-                        end = Offset(mx, my),
-                        strokeWidth = coreWidth,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = coreColor.copy(alpha = 0.95f * streakAlpha),
-                        start = Offset(mx, my),
                         end = Offset(hx, hy),
                         strokeWidth = coreWidth,
                         cap = StrokeCap.Round
                     )
                     drawCircle(
                         color = Color.White.copy(alpha = 0.92f * streakAlpha),
-                        radius = 2.8.dp.toPx(),
+                        radius = sparkRadius,
                         center = Offset(hx, hy)
                     )
+                }
+            }
+
+            // Soft badge floor shadow rendered directly in Canvas (avoids dynamic view shadowAllocation)
+            if (logoAlpha > 0.02f) {
+                val shadowScale = composeLerp(0.80f, 1f, logoSettle)
+                val unitScale = (badgeRadius * 1.24f * shadowScale) / 100f
+                translate(left = cx, top = cy + 6.dp.toPx() * logoSettle) {
+                    scale(scale = unitScale, pivot = Offset.Zero) {
+                        drawCircle(
+                            brush = unitBadgeShadowBrush,
+                            radius = 100f,
+                            center = Offset.Zero,
+                            alpha = logoAlpha * 0.72f
+                        )
+                    }
                 }
             }
         }
@@ -357,7 +378,7 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Stage 4: Original Mix Video circular logo with pure white Play symbol + subtle 3D settle & light sweep
+            // Stage 4: Original Mix Video circular logo with pure white Play symbol + smooth 2.5D settle
             Box(
                 modifier = Modifier
                     .size(78.dp)
@@ -365,17 +386,6 @@ fun SplashScreen(
                         alpha = logoAlpha
                         scaleX = logoScale
                         scaleY = logoScale
-                        if (tier == MotionPerformanceTier.HIGH || tier == MotionPerformanceTier.MID) {
-                            cameraDistance = 16f * density
-                            rotationX = (1f - logoSettle) * 14f
-                            rotationY = (1f - logoSettle) * -10f
-                        }
-                        if (logoAlpha > 0.1f) {
-                            shadowElevation = 16f
-                            shape = CircleShape
-                            ambientShadowColor = ambientShadow
-                            spotShadowColor = spotShadow
-                        }
                     }
                     .clip(CircleShape)
                     .background(badgeGradient)
@@ -389,7 +399,7 @@ fun SplashScreen(
                     modifier = Modifier.size(44.dp)
                 )
 
-                // Diagonal light sweep across completed logo
+                // Diagonal light sweep across completed logo (skipped on LOW/REDUCED tiers)
                 val sheenAlpha = if (tier == MotionPerformanceTier.REDUCED || tier == MotionPerformanceTier.LOW) {
                     0f
                 } else {

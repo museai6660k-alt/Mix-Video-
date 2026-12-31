@@ -85,7 +85,9 @@ fun GlassCard(
     val effectiveShadowColor = glowColor ?: Color.Transparent
 
     val clickableModifier = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
+        Modifier
+            .press3D(style = Press3DStyle.CARD)
+            .clickable(onClick = onClick)
     } else Modifier
 
     Box(
