@@ -20,8 +20,38 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.playback.SubtitleDocument
+import com.example.playback.SubtitleParser
 import com.example.playback.SubtitleStyleConfig
 import com.example.ui.theme.LocalAppFontFamily
+
+@Composable
+fun PlayerSubtitleOverlay(
+    activeExternalSubtitleSelected: Boolean,
+    externalSubtitleDoc: SubtitleDocument?,
+    activeEmbeddedCueText: String?,
+    positionMsProvider: () -> Long,
+    timingOffsetMs: Long,
+    styleConfig: SubtitleStyleConfig,
+    controlsVisible: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val resolvedSubtitleText = if (activeExternalSubtitleSelected && externalSubtitleDoc != null) {
+        SubtitleParser.activeCueAt(
+            cues = externalSubtitleDoc.cues,
+            positionMs = positionMsProvider(),
+            offsetMs = timingOffsetMs
+        )
+    } else {
+        activeEmbeddedCueText
+    }
+    SubtitleOverlay(
+        text = resolvedSubtitleText,
+        styleConfig = styleConfig,
+        controlsVisible = controlsVisible,
+        modifier = modifier
+    )
+}
 
 @Composable
 fun SubtitleOverlay(

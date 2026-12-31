@@ -33,10 +33,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private val PressDownSpec = tween<Float>(durationMillis = 85, easing = FastOutSlowInEasing)
+private val PressDownSpec = tween<Float>(durationMillis = 65, easing = FastOutSlowInEasing)
 private val ReleaseSpringSpec = spring<Float>(
-    dampingRatio = 0.62f,
-    stiffness = Spring.StiffnessMediumLow
+    dampingRatio = 0.7f,
+    stiffness = Spring.StiffnessMedium
 )
 
 /**
@@ -79,19 +79,19 @@ fun rememberIsReducedMotionEnabled(): Boolean {
 }
 
 /**
- * Presets for subtle, GPU-accelerated 3D press/tilt/depth micro-animations.
- * Resting state is exact identity (scale=1f, rotationX=0f, translationY=0f).
+ * Presets for subtle, GPU-accelerated press/depth micro-animations.
+ * Resting state is exact identity (scale=1f, translationY=0f).
  */
 enum class Press3DStyle(
     val pressedScale: Float,
     val pressedRotationX: Float,
     val pressedTranslationYDp: Float
 ) {
-    BUTTON(pressedScale = 0.945f, pressedRotationX = 4.5f, pressedTranslationYDp = 1.0f),
-    ICON(pressedScale = 0.88f, pressedRotationX = 6.0f, pressedTranslationYDp = 0.75f),
-    CARD(pressedScale = 0.975f, pressedRotationX = 2.0f, pressedTranslationYDp = 1.0f),
-    MENU_ITEM(pressedScale = 0.965f, pressedRotationX = 3.0f, pressedTranslationYDp = 0.5f),
-    PRIMARY_FAB(pressedScale = 0.91f, pressedRotationX = 5.5f, pressedTranslationYDp = 1.5f)
+    BUTTON(pressedScale = 0.955f, pressedRotationX = 0f, pressedTranslationYDp = 1.0f),
+    ICON(pressedScale = 0.90f, pressedRotationX = 0f, pressedTranslationYDp = 0.5f),
+    CARD(pressedScale = 0.98f, pressedRotationX = 0f, pressedTranslationYDp = 0.75f),
+    MENU_ITEM(pressedScale = 0.97f, pressedRotationX = 0f, pressedTranslationYDp = 0.5f),
+    PRIMARY_FAB(pressedScale = 0.93f, pressedRotationX = 0f, pressedTranslationYDp = 1.0f)
 }
 
 fun themeMotionShadowColor(theme: AppThemeColors): Color =
@@ -101,7 +101,7 @@ fun themeMotionSpotColor(theme: AppThemeColors): Color =
     if (theme.isDark) Color(0x3838B6FF) else Color(0x2800A2FF)
 
 /**
- * Applies a lightweight, non-consuming, GPU-only 3D press & spring-release animation.
+ * Applies a lightweight, non-consuming, GPU-only press & spring-release animation.
  *
  * - Observes pointer events on [PointerEventPass.Initial] without calling consume(),
  *   preserving exact ripple, click, long-press, focus, and accessibility behavior.
@@ -183,7 +183,6 @@ fun Modifier.press3D(
             if (p <= 0.001f) {
                 scaleX = 1f
                 scaleY = 1f
-                rotationX = 0f
                 translationY = 0f
                 if (shadowShape != null) {
                     shape = shadowShape
@@ -196,9 +195,7 @@ fun Modifier.press3D(
                 val scale = 1f - (1f - style.pressedScale) * p
                 scaleX = scale
                 scaleY = scale
-                rotationX = style.pressedRotationX * p
                 translationY = style.pressedTranslationYDp.dp.toPx() * p
-                cameraDistance = 12f * density
                 if (shadowShape != null) {
                     shape = shadowShape
                     clip = false
@@ -213,8 +210,8 @@ fun Modifier.press3D(
 }
 
 /**
- * One-shot smooth 3D depth, scale, and fade entry animation for popup dialogs, sheets, and panels.
- * Runs exclusively on the GPU [graphicsLayer] and reaches exact resting identity after ~190ms.
+ * One-shot fast GPU scale and fade entry animation for popup dialogs, sheets, and panels.
+ * Runs exclusively on the GPU [graphicsLayer] and reaches exact resting identity after ~115ms.
  * Respects [LocalReducedMotion] by becoming a no-op when disabled.
  */
 @Composable
@@ -228,7 +225,7 @@ fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
     LaunchedEffect(key) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing)
         )
     }
 
@@ -236,11 +233,9 @@ fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
         val p = progress.value
         val inv = 1f - p
         alpha = p
-        val scale = 0.93f + 0.07f * p
+        val scale = 0.965f + 0.035f * p
         scaleX = scale
         scaleY = scale
-        rotationX = inv * 4.5f
-        translationY = inv * 10.dp.toPx()
-        cameraDistance = 12f * density
+        translationY = inv * 6.dp.toPx()
     }
 }

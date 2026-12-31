@@ -129,14 +129,7 @@ fun VideoTrimmerDialog(
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
-                        if (!isLandscapeConfig && window.windowManager.isCrossWindowBlurEnabled) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                            val lp = window.attributes
-                            lp.blurBehindRadius = 18
-                            window.attributes = lp
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        }
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                     }
                 }
             }

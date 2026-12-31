@@ -70,11 +70,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,7 +82,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -96,7 +95,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -105,10 +104,13 @@ import com.example.data.model.VideoItem
 import com.example.data.model.formatDuration
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.theme.MixBlue
-import com.example.ui.theme.Press3DStyle
-import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.press3D
 import kotlin.math.roundToInt
+
+@Stable
+private class PlayerSeekScrubState {
+    var isUserScrubbing by mutableStateOf(false)
+    var scrubPositionMs by mutableFloatStateOf(0f)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -160,15 +162,17 @@ fun PlayerControlsOverlay(
     seekPreviewAspectRatio: Float = 16f / 9f,
     onScrubStateChanged: (Boolean) -> Unit = {},
     onSeekFinished: (() -> Unit)? = null,
+    positionMsProvider: (() -> Long)? = null,
+    durationMsProvider: (() -> Long)? = null,
+    bufferedPositionMsProvider: (() -> Long)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    var isUserScrubbing by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+    val scrubState = remember { PlayerSeekScrubState() }
 
     val controlsAlphaState = animateFloatAsState(
         targetValue = if (controlsVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = if (controlsVisible) 150 else 130),
+        animationSpec = tween(durationMillis = if (controlsVisible) 140 else 115),
         label = "playerControlsAlpha"
     )
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
@@ -177,14 +181,11 @@ fun PlayerControlsOverlay(
     }
 
     LaunchedEffect(controlsVisible) {
-        if (!controlsVisible && isUserScrubbing) {
-            isUserScrubbing = false
+        if (!controlsVisible && scrubState.isUserScrubbing) {
+            scrubState.isUserScrubbing = false
             seekPreviewThumbnailProvider?.clearActiveRequest()
         }
     }
-
-    val effectivePosition = if (isUserScrubbing) scrubPositionMs.toLong() else currentPositionMs
-    val totalDuration = if (durationMs > 0) durationMs else video.durationMs.coerceAtLeast(1000L)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
@@ -223,50 +224,62 @@ fun PlayerControlsOverlay(
             .union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Bottom)
 
-        val overlayVisibilityModifier = Modifier
+        val lockedOverlayModifier = Modifier
             .fillMaxSize()
             .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                if (isControlsPlaced) {
+                if (isControlsPlaced && isLocked) {
+                    val placeable = measurable.measure(constraints)
                     layout(placeable.width, placeable.height) {
                         placeable.placeRelative(0, 0)
                     }
                 } else {
-                    layout(constraints.maxWidth, constraints.maxHeight) {}
+                    layout(0, 0) {}
                 }
             }
             .graphicsLayer {
-                alpha = controlsAlphaState.value
+                alpha = if (isLocked) controlsAlphaState.value else 0f
             }
 
-        // Locked Mode: Shows only minimal lock button aligned with unified group edge
-        if (isLocked) {
-            Box(
-                modifier = overlayVisibilityModifier
-                    .padding(start = groupStartPadding, end = groupEndPadding, top = 16.dp, bottom = 16.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                IconButton(
-                    onClick = onToggleLock,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .press3D(Press3DStyle.ICON)
-                        .testTag("player_unlock_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = strings.unlockControls,
-                        tint = MixBlue,
-                        modifier = Modifier.size(26.dp)
-                    )
+        val unlockedOverlayModifier = Modifier
+            .fillMaxSize()
+            .layout { measurable, constraints ->
+                if (isControlsPlaced && !isLocked) {
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                } else {
+                    layout(0, 0) {}
                 }
             }
-            return@BoxWithConstraints
+            .graphicsLayer {
+                alpha = if (!isLocked) controlsAlphaState.value else 0f
+            }
+
+        // Locked Mode: Kept mounted with zero teardown/rebuild when toggling Lock/Unlock
+        Box(
+            modifier = lockedOverlayModifier
+                .padding(start = groupStartPadding, end = groupEndPadding, top = 16.dp, bottom = 16.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            IconButton(
+                onClick = onToggleLock,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("player_unlock_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = strings.unlockControls,
+                    tint = MixBlue,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         }
 
         // Unlocked Controls Overlay: Persistent GPU-faded layer (zero composition teardown or relayout)
         Box(
-            modifier = overlayVisibilityModifier
+            modifier = unlockedOverlayModifier
                 .background(Color.Transparent)
                 .padding(start = groupStartPadding, end = groupEndPadding)
         ) {
@@ -295,7 +308,6 @@ fun PlayerControlsOverlay(
                             onClick = onBack,
                             modifier = Modifier
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_back_button")
                         ) {
                             Icon(
@@ -317,7 +329,7 @@ fun PlayerControlsOverlay(
                             softWrap = false,
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .basicMarquee(iterations = if (controlsVisible) Int.MAX_VALUE else 0)
+                                .basicMarquee(iterations = if (controlsVisible && !isLocked) Int.MAX_VALUE else 0)
                         )
 
                         Spacer(modifier = Modifier.width(6.dp))
@@ -360,7 +372,6 @@ fun PlayerControlsOverlay(
                             onClick = onOpenPlaylist,
                             modifier = Modifier
                                 .size(iconBtnSize)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_playlist_button")
                         ) {
                             Icon(
@@ -376,7 +387,6 @@ fun PlayerControlsOverlay(
                                 onClick = onOpenTrimmer,
                                 modifier = Modifier
                                     .size(iconBtnSize)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_trim_button")
                             ) {
                                 Icon(
@@ -393,7 +403,6 @@ fun PlayerControlsOverlay(
                                 onClick = onEnterPiP,
                                 modifier = Modifier
                                     .size(iconBtnSize)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_pip_button")
                             ) {
                                 Icon(
@@ -409,7 +418,6 @@ fun PlayerControlsOverlay(
                             onClick = onOpenMoreOptions,
                             modifier = Modifier
                                 .size(iconBtnSize)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_more_button")
                         ) {
                             Icon(
@@ -436,7 +444,6 @@ fun PlayerControlsOverlay(
                             onClick = onToggleLock,
                             modifier = Modifier
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_lock_button")
                         ) {
                             Icon(
@@ -452,7 +459,6 @@ fun PlayerControlsOverlay(
                             onClick = onToggleBackgroundPlay,
                             modifier = Modifier
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_background_play_button")
                         ) {
                             Icon(
@@ -475,7 +481,6 @@ fun PlayerControlsOverlay(
                             enabled = hasPrevious,
                             modifier = Modifier
                                 .size(56.dp)
-                                .press3D(Press3DStyle.ICON, enabled = hasPrevious)
                                 .testTag("player_previous_button")
                         ) {
                             Icon(
@@ -491,7 +496,6 @@ fun PlayerControlsOverlay(
                             onClick = onPlayPause,
                             modifier = Modifier
                                 .size(64.dp)
-                                .press3D(Press3DStyle.PRIMARY_FAB)
                                 .testTag("player_play_pause_button")
                         ) {
                             if (isBuffering) {
@@ -516,7 +520,6 @@ fun PlayerControlsOverlay(
                             enabled = hasNext,
                             modifier = Modifier
                                 .size(56.dp)
-                                .press3D(Press3DStyle.ICON, enabled = hasNext)
                                 .testTag("player_next_button")
                         ) {
                             Icon(
@@ -541,7 +544,6 @@ fun PlayerControlsOverlay(
                             onClick = onToggleLock,
                             modifier = Modifier
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_lock_button")
                         ) {
                             Icon(
@@ -557,7 +559,6 @@ fun PlayerControlsOverlay(
                             onClick = onToggleBackgroundPlay,
                             modifier = Modifier
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .testTag("player_background_play_button")
                         ) {
                             Icon(
@@ -581,7 +582,6 @@ fun PlayerControlsOverlay(
                             enabled = hasPrevious,
                             modifier = Modifier
                                 .size(52.dp)
-                                .press3D(Press3DStyle.ICON, enabled = hasPrevious)
                                 .testTag("player_previous_button")
                         ) {
                             Icon(
@@ -597,7 +597,6 @@ fun PlayerControlsOverlay(
                             onClick = onPlayPause,
                             modifier = Modifier
                                 .size(58.dp)
-                                .press3D(Press3DStyle.PRIMARY_FAB)
                                 .testTag("player_play_pause_button")
                         ) {
                             if (isBuffering) {
@@ -622,7 +621,6 @@ fun PlayerControlsOverlay(
                             enabled = hasNext,
                             modifier = Modifier
                                 .size(52.dp)
-                                .press3D(Press3DStyle.ICON, enabled = hasNext)
                                 .testTag("player_next_button")
                         ) {
                             Icon(
@@ -651,7 +649,6 @@ fun PlayerControlsOverlay(
                                 enabled = !isCapturingScreenshot,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON, enabled = !isCapturingScreenshot)
                                     .testTag("player_screenshot_button")
                             ) {
                                 if (isCapturingScreenshot) {
@@ -676,7 +673,6 @@ fun PlayerControlsOverlay(
                                 onClick = onOpenEqualizer,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_equalizer_button")
                             ) {
                                 Icon(
@@ -702,140 +698,24 @@ fun PlayerControlsOverlay(
                         ),
                     verticalArrangement = Arrangement.spacedBy((-10).dp)
                 ) {
-                    // Thin Clean Blue Progress Bar with Concentric Perfectly-Centered Handle
-                    // Floating Smart Preview Seek card overlays above without shifting any layout bounds
-                    var progressTrackWidthPx by remember { mutableIntStateOf(0) }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(1f)
-                            .onSizeChanged { progressTrackWidthPx = it.width }
-                    ) {
-                        VideoProgressBar(
-                            positionMs = effectivePosition,
-                            durationMs = totalDuration,
-                            bufferedPositionMs = bufferedPositionMs,
-                            abRepeatState = abRepeatState,
-                            seekOnReleaseOnly = true,
-                            onScrubbingChanged = { scrubbing, pos ->
-                                val wasScrubbing = isUserScrubbing
-                                isUserScrubbing = scrubbing
-                                scrubPositionMs = pos.toFloat()
-                                if (scrubbing) {
-                                    seekPreviewThumbnailProvider?.requestFrame(pos)
-                                } else {
-                                    seekPreviewThumbnailProvider?.clearActiveRequest()
-                                }
-                                if (wasScrubbing != scrubbing) {
-                                    onScrubStateChanged(scrubbing)
-                                }
-                            },
-                            onSeekTo = onSeekTo,
-                            onSeekFinished = { onSeekFinished?.invoke() },
-                            modifier = Modifier.testTag("video_progress_slider")
-                        )
-
-                        if (isUserScrubbing && progressTrackWidthPx > 0) {
-                            val safeAspect = seekPreviewAspectRatio.takeIf { it.isFinite() && it > 0.1f } ?: (16f / 9f)
-                            val previewThumbWidthDp = if (safeAspect >= 1f) {
-                                136.dp
-                            } else {
-                                (112f * safeAspect.coerceIn(0.45f, 1f)).dp.coerceIn(64.dp, 112.dp)
-                            }
-                            val previewThumbHeightDp = if (safeAspect >= 1f) {
-                                (136f / safeAspect.coerceIn(1f, 2.35f)).dp.coerceIn(60.dp, 112.dp)
-                            } else {
-                                112.dp
-                            }
-                            val timestampBarHeightDp = 24.dp
-                            val gapAboveTrackDp = 10.dp
-                            val gapAboveTrackPx = with(density) { gapAboveTrackDp.toPx() }
-
-                            val previewBitmap = seekPreviewThumbnailProvider?.currentThumbnail
-                            val previewSupported = seekPreviewThumbnailProvider?.hasPreviewSupport == true
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .layout { measurable, constraints ->
-                                        val placeable = measurable.measure(
-                                            constraints.copy(
-                                                minWidth = 0,
-                                                minHeight = 0,
-                                                maxHeight = Constraints.Infinity
-                                            )
-                                        )
-                                        // Report zero layout size so showing the preview popup never shifts the progress bar.
-                                        layout(0, 0) {
-                                            val fraction = (scrubPositionMs / totalDuration.toFloat()).coerceIn(0f, 1f)
-                                            val thumbCenterX = progressTrackWidthPx.toFloat() * fraction
-                                            val startOffsetPx = SeekPreviewMath.computePreviewStartOffsetPx(
-                                                thumbCenterX = thumbCenterX,
-                                                previewWidthPx = placeable.width.toFloat(),
-                                                trackWidthPx = progressTrackWidthPx.toFloat()
-                                            )
-                                            placeable.placeRelative(
-                                                x = startOffsetPx.roundToInt(),
-                                                y = -(placeable.height + gapAboveTrackPx.roundToInt())
-                                            )
-                                        }
-                                    }
-                                    .width(previewThumbWidthDp)
-                                    .shadow(
-                                        elevation = 8.dp,
-                                        shape = RoundedCornerShape(10.dp),
-                                        ambientColor = Color(0x88000000),
-                                        spotColor = Color(0x88000000)
-                                    )
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xE60B1220))
-                                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                                    .testTag("seek_preview_popup")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(previewThumbHeightDp)
-                                        .background(Color(0xFF0A0F1A)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (previewBitmap != null) {
-                                        Image(
-                                            bitmap = previewBitmap,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else if (!previewSupported) {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(timestampBarHeightDp)
-                                        .background(Color(0xF2080E18)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = formatDuration(effectivePosition),
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.testTag("seek_preview_timestamp")
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // Leaf-isolated Progress Bar & Smart Preview Seek (250ms ticks never recompose outer controls)
+                    PlayerSeekProgressArea(
+                        videoFallbackDurationMs = video.durationMs,
+                        fallbackPositionMs = currentPositionMs,
+                        fallbackDurationMs = durationMs,
+                        fallbackBufferedMs = bufferedPositionMs,
+                        positionMsProvider = positionMsProvider,
+                        durationMsProvider = durationMsProvider,
+                        bufferedPositionMsProvider = bufferedPositionMsProvider,
+                        scrubState = scrubState,
+                        abRepeatState = abRepeatState,
+                        seekPreviewThumbnailProvider = seekPreviewThumbnailProvider,
+                        seekPreviewAspectRatio = seekPreviewAspectRatio,
+                        density = density,
+                        onScrubStateChanged = onScrubStateChanged,
+                        onSeekTo = onSeekTo,
+                        onSeekFinished = onSeekFinished
+                    )
 
                     // Time and Feature Controls Row - Compact and aligned close to progress bar
                     Row(
@@ -845,15 +725,13 @@ fun PlayerControlsOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "${formatDuration(effectivePosition)} / ${formatDuration(totalDuration)}",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.2.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                        PlayerTimestampLabel(
+                            videoFallbackDurationMs = video.durationMs,
+                            fallbackPositionMs = currentPositionMs,
+                            fallbackDurationMs = durationMs,
+                            positionMsProvider = positionMsProvider,
+                            durationMsProvider = durationMsProvider,
+                            scrubState = scrubState,
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .padding(end = 6.dp)
@@ -869,7 +747,6 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleMute,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_mute_button")
                             ) {
                                 Icon(
@@ -885,7 +762,6 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleABRepeat,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_ab_repeat_button")
                             ) {
                                 ABRepeatIcon(
@@ -898,7 +774,6 @@ fun PlayerControlsOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_speed_button")
                                     .clip(CircleShape)
                                     .clickable(onClick = onOpenSpeedSelector),
@@ -919,7 +794,6 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleOrientation,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_rotation_button")
                             ) {
                                 Icon(
@@ -935,7 +809,6 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleFullscreen,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .press3D(Press3DStyle.ICON)
                                     .testTag("player_fullscreen_button")
                             ) {
                                 Icon(
@@ -950,6 +823,185 @@ fun PlayerControlsOverlay(
                 }
         }
     }
+}
+
+@Composable
+private fun PlayerSeekProgressArea(
+    videoFallbackDurationMs: Long,
+    fallbackPositionMs: Long,
+    fallbackDurationMs: Long,
+    fallbackBufferedMs: Long,
+    positionMsProvider: (() -> Long)?,
+    durationMsProvider: (() -> Long)?,
+    bufferedPositionMsProvider: (() -> Long)?,
+    scrubState: PlayerSeekScrubState,
+    abRepeatState: ABRepeatState,
+    seekPreviewThumbnailProvider: SeekPreviewThumbnailProvider?,
+    seekPreviewAspectRatio: Float,
+    density: Density,
+    onScrubStateChanged: (Boolean) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekFinished: (() -> Unit)?
+) {
+    val rawPos = positionMsProvider?.invoke() ?: fallbackPositionMs
+    val rawDur = durationMsProvider?.invoke() ?: fallbackDurationMs
+    val bufferedPos = bufferedPositionMsProvider?.invoke() ?: fallbackBufferedMs
+    val effectivePosition = if (scrubState.isUserScrubbing) scrubState.scrubPositionMs.toLong() else rawPos
+    val totalDuration = if (rawDur > 0L) rawDur else videoFallbackDurationMs.coerceAtLeast(1000L)
+
+    var progressTrackWidthPx by remember { mutableIntStateOf(0) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(1f)
+            .onSizeChanged { progressTrackWidthPx = it.width }
+    ) {
+        VideoProgressBar(
+            positionMs = effectivePosition,
+            durationMs = totalDuration,
+            bufferedPositionMs = bufferedPos,
+            abRepeatState = abRepeatState,
+            seekOnReleaseOnly = true,
+            onScrubbingChanged = { scrubbing, pos ->
+                val wasScrubbing = scrubState.isUserScrubbing
+                scrubState.isUserScrubbing = scrubbing
+                scrubState.scrubPositionMs = pos.toFloat()
+                if (scrubbing) {
+                    seekPreviewThumbnailProvider?.requestFrame(pos)
+                } else {
+                    seekPreviewThumbnailProvider?.clearActiveRequest()
+                }
+                if (wasScrubbing != scrubbing) {
+                    onScrubStateChanged(scrubbing)
+                }
+            },
+            onSeekTo = onSeekTo,
+            onSeekFinished = { onSeekFinished?.invoke() },
+            modifier = Modifier.testTag("video_progress_slider")
+        )
+
+        if (scrubState.isUserScrubbing && progressTrackWidthPx > 0) {
+            val safeAspect = seekPreviewAspectRatio.takeIf { it.isFinite() && it > 0.1f } ?: (16f / 9f)
+            val previewThumbWidthDp = if (safeAspect >= 1f) {
+                136.dp
+            } else {
+                (112f * safeAspect.coerceIn(0.45f, 1f)).dp.coerceIn(64.dp, 112.dp)
+            }
+            val previewThumbHeightDp = if (safeAspect >= 1f) {
+                (136f / safeAspect.coerceIn(1f, 2.35f)).dp.coerceIn(60.dp, 112.dp)
+            } else {
+                112.dp
+            }
+            val timestampBarHeightDp = 24.dp
+            val gapAboveTrackPx = with(density) { 10.dp.toPx() }
+
+            val previewBitmap = seekPreviewThumbnailProvider?.currentThumbnail
+            val previewSupported = seekPreviewThumbnailProvider?.hasPreviewSupport == true
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = 0,
+                                minHeight = 0,
+                                maxHeight = Constraints.Infinity
+                            )
+                        )
+                        // Report zero layout size so showing the preview popup never shifts the progress bar.
+                        layout(0, 0) {
+                            val fraction = (scrubState.scrubPositionMs / totalDuration.toFloat()).coerceIn(0f, 1f)
+                            val thumbCenterX = progressTrackWidthPx.toFloat() * fraction
+                            val startOffsetPx = SeekPreviewMath.computePreviewStartOffsetPx(
+                                thumbCenterX = thumbCenterX,
+                                previewWidthPx = placeable.width.toFloat(),
+                                trackWidthPx = progressTrackWidthPx.toFloat()
+                            )
+                            placeable.placeRelative(
+                                x = startOffsetPx.roundToInt(),
+                                y = -(placeable.height + gapAboveTrackPx.roundToInt())
+                            )
+                        }
+                    }
+                    .width(previewThumbWidthDp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xE60B1220))
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .testTag("seek_preview_popup")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(previewThumbHeightDp)
+                        .background(Color(0xFF0A0F1A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewBitmap != null) {
+                        Image(
+                            bitmap = previewBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (!previewSupported) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(timestampBarHeightDp)
+                        .background(Color(0xF2080E18)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = formatDuration(effectivePosition),
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("seek_preview_timestamp")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTimestampLabel(
+    videoFallbackDurationMs: Long,
+    fallbackPositionMs: Long,
+    fallbackDurationMs: Long,
+    positionMsProvider: (() -> Long)?,
+    durationMsProvider: (() -> Long)?,
+    scrubState: PlayerSeekScrubState,
+    modifier: Modifier = Modifier
+) {
+    val rawPos = positionMsProvider?.invoke() ?: fallbackPositionMs
+    val rawDur = durationMsProvider?.invoke() ?: fallbackDurationMs
+    val effectivePosition = if (scrubState.isUserScrubbing) scrubState.scrubPositionMs.toLong() else rawPos
+    val totalDuration = if (rawDur > 0L) rawDur else videoFallbackDurationMs.coerceAtLeast(1000L)
+
+    Text(
+        text = "${formatDuration(effectivePosition)} / ${formatDuration(totalDuration)}",
+        color = Color.White,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
 }
 
 /**

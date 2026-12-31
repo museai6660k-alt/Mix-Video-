@@ -177,8 +177,8 @@ internal fun calculatePinchTransform(
 private const val MIN_PINCH_DISTANCE_PX = 8f
 private const val HORIZONTAL_SWIPE_MAX_SPAN_MS = 90_000L
 private const val HOLD_SPEED_ACTIVATION_DELAY_MS = 340L
-private const val DOUBLE_TAP_WINDOW_MS = 350L
-private const val SINGLE_TAP_CONFIRM_DELAY_MS = 340L
+private const val DOUBLE_TAP_WINDOW_MS = 300L
+private const val SINGLE_TAP_CONFIRM_DELAY_MS = 240L
 
 /**
  * Maps horizontal finger displacement across the video viewport to a smooth, clamped

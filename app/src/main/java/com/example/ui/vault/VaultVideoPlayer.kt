@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,6 +123,9 @@ import com.example.ui.player.VideoEqualizerRenderer
 import com.example.ui.player.AutoHideZoomIndicator
 import com.example.ui.player.AudioTrackItem
 import com.example.ui.player.AudioTrackSelectionDialog
+import com.example.playback.AudioEqPreset
+import com.example.playback.VideoEqPreset
+import com.example.ui.player.PlayerSubtitleOverlay
 import com.example.ui.player.MoreOptionsBottomSheet
 import com.example.ui.player.PlaybackSpeedBottomSheet
 import com.example.ui.player.PlayerControlsOverlay
@@ -141,8 +145,10 @@ import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import java.util.Locale
@@ -330,10 +336,18 @@ internal fun VaultVideoPlayerDialog(
         mutableStateOf(AudioEqualizerState.forPreset(AppPreferences.equalizerPreset.value))
     }
     var customVideoPresets by remember(context) {
-        mutableStateOf(CustomEqualizerPresetStore.loadVideoPresets(context))
+        mutableStateOf<List<VideoEqPreset>>(emptyList())
     }
     var customAudioPresets by remember(context) {
-        mutableStateOf(CustomEqualizerPresetStore.loadAudioPresets(context))
+        mutableStateOf<List<AudioEqPreset>>(emptyList())
+    }
+    LaunchedEffect(context) {
+        val (videoPresets, audioPresets) = withContext(Dispatchers.IO) {
+            CustomEqualizerPresetStore.loadVideoPresets(context) to
+                CustomEqualizerPresetStore.loadAudioPresets(context)
+        }
+        customVideoPresets = videoPresets
+        customAudioPresets = audioPresets
     }
     val stereoBalanceProcessor = remember { StereoBalanceAudioProcessor() }
     var vaultPlayerView by remember { mutableStateOf<PlayerView?>(null) }
@@ -835,17 +849,24 @@ internal fun VaultVideoPlayerDialog(
         SeekPreviewThumbnailProvider(
             context = context,
             videoUriString = fileUriString,
-            initialDurationMs = durationMs.coerceAtLeast(item.durationMs),
+            initialDurationMs = item.durationMs,
             initialVideoWidth = videoWidth,
             initialVideoHeight = videoHeight
         )
     }
-    LaunchedEffect(seekPreviewProvider, durationMs, videoWidth, videoHeight) {
-        seekPreviewProvider.updateVideoMetadata(
-            durationMs = durationMs.coerceAtLeast(item.durationMs),
-            videoWidth = videoWidth,
-            videoHeight = videoHeight
-        )
+    LaunchedEffect(seekPreviewProvider) {
+        snapshotFlow {
+            Triple(durationMs.coerceAtLeast(item.durationMs), videoWidth, videoHeight)
+        }.collect { (dur, w, h) ->
+            seekPreviewProvider.updateVideoMetadata(
+                durationMs = dur,
+                videoWidth = w,
+                videoHeight = h
+            )
+        }
+    }
+    LaunchedEffect(seekPreviewProvider, isAnyVaultOverlayOpen) {
+        seekPreviewProvider.setPrewarmPaused(isAnyVaultOverlayOpen)
     }
     DisposableEffect(seekPreviewProvider) {
         onDispose {
@@ -1101,18 +1122,12 @@ internal fun VaultVideoPlayerDialog(
                     bottomMarginPct = subtitleBottomOffsetPct,
                     timingOffsetMs = subtitleTimingOffsetMs
                 )
-                val resolvedSubText = when {
-                    activeExternalSubtitleSelected && externalSubtitleDoc != null -> {
-                        SubtitleParser.activeCueAt(
-                            cues = externalSubtitleDoc!!.cues,
-                            positionMs = currentPositionMs,
-                            offsetMs = subtitleTimingOffsetMs
-                        )
-                    }
-                    else -> activeEmbeddedCueText
-                }
-                SubtitleOverlay(
-                    text = resolvedSubText,
+                PlayerSubtitleOverlay(
+                    activeExternalSubtitleSelected = activeExternalSubtitleSelected,
+                    externalSubtitleDoc = externalSubtitleDoc,
+                    activeEmbeddedCueText = activeEmbeddedCueText,
+                    positionMsProvider = remember { { currentPositionMs } },
+                    timingOffsetMs = subtitleTimingOffsetMs,
                     styleConfig = styleCfg,
                     controlsVisible = controlsVisible && !isAnyVaultOverlayOpen
                 )
@@ -1241,22 +1256,24 @@ internal fun VaultVideoPlayerDialog(
                     .padding(top = 64.dp)
             )
 
-            // Identical Mix Video PlayerControlsOverlay (hidden while any panel overlay is open)
-            if (!isAnyVaultOverlayOpen) {
+            // Identical Mix Video PlayerControlsOverlay (kept mounted; faded when any panel overlay is open)
             PlayerControlsOverlay(
                 video = currentVideoItem,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering || isSwitchingVideo,
-                currentPositionMs = currentPositionMs,
-                durationMs = durationMs,
-                bufferedPositionMs = bufferedPositionMs,
+                currentPositionMs = 0L,
+                durationMs = 0L,
+                bufferedPositionMs = 0L,
+                positionMsProvider = remember { { currentPositionMs } },
+                durationMsProvider = remember { { durationMs } },
+                bufferedPositionMsProvider = remember { { bufferedPositionMs } },
                 isMuted = isMuted,
                 isLocked = isLocked,
                 playbackSpeed = playbackSpeed,
                 isFullscreen = isFullscreen,
                 hasPrevious = hasPrevious,
                 hasNext = hasNext,
-                controlsVisible = (controlsVisible || isAudioMode) && !isGestureActive && playbackError == null,
+                controlsVisible = (controlsVisible || isAudioMode) && !isGestureActive && !isAnyVaultOverlayOpen && playbackError == null,
                 seekSeconds = seekSeconds,
                 isBackgroundPlayActive = isAudioMode,
                 showTrimmerButton = false,
@@ -1416,7 +1433,6 @@ internal fun VaultVideoPlayerDialog(
                 onBack = onDismiss,
                 modifier = Modifier.testTag("vault_player_controls_overlay")
             )
-            }
 
             // Playback loading overlay while decrypting next/prev vault video
             if (isSwitchingVideo) {
@@ -1596,30 +1612,38 @@ internal fun VaultVideoPlayerDialog(
 
             if (showSubtitleSettingsPanel) {
                 val baseTracks = if (isUsingLibVlc) embeddedVlcSubtitleTracks else embeddedExoSubtitleTracks
-                val allSubtitleTracks = buildList {
-                    add(
-                        SubtitleTrackOption(
-                            id = "off",
-                            label = strings.subtitleOff,
-                            isSelected = !subtitlesEnabled,
-                            isOff = true
-                        )
-                    )
-                    externalSubtitleDoc?.let { extDoc ->
+                val allSubtitleTracks = remember(
+                    subtitlesEnabled,
+                    activeExternalSubtitleSelected,
+                    externalSubtitleDoc,
+                    baseTracks,
+                    strings.subtitleOff
+                ) {
+                    buildList {
                         add(
                             SubtitleTrackOption(
-                                id = "external",
-                                label = extDoc.displayName,
-                                isExternal = true,
-                                isSelected = subtitlesEnabled && activeExternalSubtitleSelected
+                                id = "off",
+                                label = strings.subtitleOff,
+                                isSelected = !subtitlesEnabled,
+                                isOff = true
                             )
                         )
-                    }
-                    addAll(
-                        baseTracks.map { t ->
-                            t.copy(isSelected = subtitlesEnabled && !activeExternalSubtitleSelected && t.isSelected)
+                        externalSubtitleDoc?.let { extDoc ->
+                            add(
+                                SubtitleTrackOption(
+                                    id = "external",
+                                    label = extDoc.displayName,
+                                    isExternal = true,
+                                    isSelected = subtitlesEnabled && activeExternalSubtitleSelected
+                                )
+                            )
                         }
-                    )
+                        addAll(
+                            baseTracks.map { t ->
+                                t.copy(isSelected = subtitlesEnabled && !activeExternalSubtitleSelected && t.isSelected)
+                            }
+                        )
+                    }
                 }
                 SubtitleSettingsPanel(
                     subtitlesEnabled = subtitlesEnabled,
@@ -1780,44 +1804,62 @@ internal fun VaultVideoPlayerDialog(
                     onResetVideo = { videoEqState = VideoEqualizerState() },
                     onResetAudio = { audioEqState = AudioEqualizerState.forPreset(AppPreferences.DEFAULT_EQUALIZER) },
                     onSaveVideoPreset = { presetName ->
-                        customVideoPresets = CustomEqualizerPresetStore.saveVideoPreset(context, presetName, videoEqState)
-                        videoEqState = videoEqState.copy(presetName = presetName)
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(com.example.R.string.equalizer_preset_saved),
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        val snapshot = videoEqState
+                        videoEqState = snapshot.copy(presetName = presetName)
+                        coroutineScope.launch {
+                            customVideoPresets = withContext(Dispatchers.IO) {
+                                CustomEqualizerPresetStore.saveVideoPreset(context, presetName, snapshot)
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(com.example.R.string.equalizer_preset_saved),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onDeleteVideoPreset = { presetName ->
-                        customVideoPresets = CustomEqualizerPresetStore.deleteVideoPreset(context, presetName)
                         if (videoEqState.presetName.equals(presetName, ignoreCase = true)) {
                             videoEqState = videoEqState.copy(presetName = VideoEqualizerState.CUSTOM_PRESET_NAME)
                         }
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(com.example.R.string.equalizer_preset_deleted),
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        coroutineScope.launch {
+                            customVideoPresets = withContext(Dispatchers.IO) {
+                                CustomEqualizerPresetStore.deleteVideoPreset(context, presetName)
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(com.example.R.string.equalizer_preset_deleted),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onSaveAudioPreset = { presetName ->
-                        customAudioPresets = CustomEqualizerPresetStore.saveAudioPreset(context, presetName, audioEqState)
-                        audioEqState = audioEqState.copy(presetName = presetName)
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(com.example.R.string.equalizer_preset_saved),
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        val snapshot = audioEqState
+                        audioEqState = snapshot.copy(presetName = presetName)
+                        coroutineScope.launch {
+                            customAudioPresets = withContext(Dispatchers.IO) {
+                                CustomEqualizerPresetStore.saveAudioPreset(context, presetName, snapshot)
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(com.example.R.string.equalizer_preset_saved),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onDeleteAudioPreset = { presetName ->
-                        customAudioPresets = CustomEqualizerPresetStore.deleteAudioPreset(context, presetName)
                         if (audioEqState.presetName.equals(presetName, ignoreCase = true)) {
                             audioEqState = audioEqState.copy(presetName = AudioEqualizerState.CUSTOM_PRESET_NAME)
                         }
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(com.example.R.string.equalizer_preset_deleted),
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        coroutineScope.launch {
+                            customAudioPresets = withContext(Dispatchers.IO) {
+                                CustomEqualizerPresetStore.deleteAudioPreset(context, presetName)
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(com.example.R.string.equalizer_preset_deleted),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onDismiss = {
                         showEqualizerDialog = false

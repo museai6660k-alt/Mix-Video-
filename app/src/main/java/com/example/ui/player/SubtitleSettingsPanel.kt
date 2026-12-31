@@ -114,7 +114,6 @@ fun SubtitleSettingsPanel(
                     checked = subtitlesEnabled,
                     onCheckedChange = onToggleSubtitles,
                     modifier = Modifier
-                        .press3D(Press3DStyle.ICON)
                         .testTag("subtitle_enable_switch"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
@@ -137,7 +136,6 @@ fun SubtitleSettingsPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .press3D(Press3DStyle.BUTTON)
                     .testTag("subtitle_load_file_button")
             ) {
                 Icon(
@@ -188,7 +186,6 @@ fun SubtitleSettingsPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .press3D(Press3DStyle.CARD)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isSelected) Color(0x330099FF) else PlayerPanelCardBackground)
                                 .border(
@@ -303,7 +300,6 @@ fun SubtitleSettingsPanel(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
                                 .clip(CircleShape)
                                 .clickable { onColorChange(hex) }
                                 .testTag("subtitle_color_swatch_$idx"),
@@ -414,7 +410,6 @@ fun SubtitleSettingsPanel(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0x33FFFFFF))
                                 .border(1.dp, PlayerPanelCardBorder, RoundedCornerShape(8.dp))

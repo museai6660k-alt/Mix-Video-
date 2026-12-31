@@ -224,7 +224,6 @@ fun VideoInformationDialog(
                 modifier = cardModifier
                     .panel3DEnter()
                     .testTag("video_info_dialog_container")
-                    .shadow(12.dp, dialogShape, ambientColor = Color.Black)
                     .clip(dialogShape)
                     .background(PlayerPanelBackgroundColor)
                     .background(PlayerPanelGlassSheen)

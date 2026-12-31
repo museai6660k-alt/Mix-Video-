@@ -240,6 +240,7 @@ class SeekPreviewThumbnailProvider(
     private val retrieverLock = Any()
     private var retriever: MediaMetadataRetriever? = null
     private var retrieverInitAttempted = false
+    private val prewarmPaused = MutableStateFlow(false)
     @Volatile
     private var isReleased = false
     @Volatile
@@ -255,6 +256,17 @@ class SeekPreviewThumbnailProvider(
 
     var hasPreviewSupport by mutableStateOf(isLocalSource)
         private set
+
+    /**
+     * Pauses background timeline pre-warming while player dialogs/menus are open so
+     * MediaMetadataRetriever decoding never competes with interactive panel rendering.
+     * Active finger scrubbing ([requestFrame]) still works immediately.
+     */
+    fun setPrewarmPaused(paused: Boolean) {
+        if (prewarmPaused.value != paused) {
+            prewarmPaused.value = paused
+        }
+    }
 
     init {
         if (isLocalSource) {
@@ -290,10 +302,18 @@ class SeekPreviewThumbnailProvider(
                     }
             }
 
-            // Background pre-warmer: opens retriever early and populates coarse-to-fine timeline frames.
+            // Background pre-warmer: yields briefly at startup and whenever UI panels/scrubbing are active.
             scope.launch {
                 if (isReleased || !hasPreviewSupport) return@launch
-                // Wait briefly only if nothing requested yet? No, initialize retriever immediately so first scrub is instant.
+                if (requestedBucket.value == null) {
+                    delay(PREWARM_STARTUP_DELAY_MS)
+                }
+                if (isReleased || !hasPreviewSupport) return@launch
+                if (prewarmPaused.value && requestedBucket.value == null) {
+                    prewarmPaused.first { !it || requestedBucket.value != null || isReleased }
+                }
+                if (isReleased || !hasPreviewSupport) return@launch
+
                 val mmr = synchronized(retrieverLock) { ensureRetrieverLocked() }
                 if (mmr == null || isReleased) return@launch
 
@@ -311,9 +331,13 @@ class SeekPreviewThumbnailProvider(
                 val schedule = SeekPreviewMath.buildPrewarmTimestamps(effectiveDuration)
                 for (bucketMs in schedule) {
                     if (isReleased || !hasPreviewSupport) break
-                    // Yield immediately whenever the user is actively scrubbing.
+                    // Yield immediately whenever the user is actively scrubbing or an overlay is open.
                     if (requestedBucket.value != null) {
                         requestedBucket.first { it == null || isReleased }
+                        if (isReleased) break
+                    }
+                    if (prewarmPaused.value) {
+                        prewarmPaused.first { !it || isReleased }
                         if (isReleased) break
                     }
                     if (getCachedFrame(bucketMs) != null) continue
@@ -593,6 +617,7 @@ class SeekPreviewThumbnailProvider(
 
     private companion object {
         const val PREWARM_FRAME_DELAY_MS = 28L
+        const val PREWARM_STARTUP_DELAY_MS = 350L
     }
 }
 
