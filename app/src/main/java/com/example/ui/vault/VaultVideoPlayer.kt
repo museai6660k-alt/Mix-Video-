@@ -932,10 +932,17 @@ internal fun VaultVideoPlayerDialog(
             isLandscape = isLandscapeNow,
             hasPlaybackError = playbackError != null
         )
+        val lastDialogStatusBarVisible = remember(dialogView) { arrayOfNulls<Boolean>(1) }
+        val lastDialogNavBarVisible = remember(dialogView) { arrayOfNulls<Boolean>(1) }
+
         DisposableEffect(dialogView) {
             val window = (dialogView.parent as? DialogWindowProvider)?.window
             if (window != null) {
                 configureFullscreenPlayerDialogWindow(window)
+                val ctrl = WindowCompat.getInsetsController(window, dialogView)
+                ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.isAppearanceLightStatusBars = false
+                ctrl.isAppearanceLightNavigationBars = false
             }
             onDispose {
                 window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -944,22 +951,26 @@ internal fun VaultVideoPlayerDialog(
         }
         LaunchedEffect(dialogView, shouldShowDialogStatusBar, shouldShowDialogNavBar) {
             val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
-            configureFullscreenPlayerDialogWindow(window)
+            val statusChanged = lastDialogStatusBarVisible[0] != shouldShowDialogStatusBar
+            val navChanged = lastDialogNavBarVisible[0] != shouldShowDialogNavBar
+            if (!statusChanged && !navChanged) return@LaunchedEffect
             val ctrl = WindowCompat.getInsetsController(window, dialogView)
-            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            ctrl.isAppearanceLightStatusBars = false
-            ctrl.isAppearanceLightNavigationBars = false
-            if (shouldShowDialogStatusBar) {
-                ctrl.show(WindowInsetsCompat.Type.statusBars())
-            } else {
-                ctrl.hide(WindowInsetsCompat.Type.statusBars())
+            if (statusChanged) {
+                lastDialogStatusBarVisible[0] = shouldShowDialogStatusBar
+                if (shouldShowDialogStatusBar) {
+                    ctrl.show(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    ctrl.hide(WindowInsetsCompat.Type.statusBars())
+                }
             }
-            if (shouldShowDialogNavBar) {
-                ctrl.show(WindowInsetsCompat.Type.navigationBars())
-            } else {
-                ctrl.hide(WindowInsetsCompat.Type.navigationBars())
+            if (navChanged) {
+                lastDialogNavBarVisible[0] = shouldShowDialogNavBar
+                if (shouldShowDialogNavBar) {
+                    ctrl.show(WindowInsetsCompat.Type.navigationBars())
+                } else {
+                    ctrl.hide(WindowInsetsCompat.Type.navigationBars())
+                }
             }
-            androidx.core.view.ViewCompat.requestApplyInsets(dialogView)
         }
 
         Box(
@@ -1006,12 +1017,11 @@ internal fun VaultVideoPlayerDialog(
                             }
                         },
                         update = { pv ->
-                            vaultPlayerView = pv
+                            if (vaultPlayerView !== pv) vaultPlayerView = pv
                             if (pv.player !== exoPlayer) pv.player = exoPlayer
-                            pv.useController = false
+                            if (pv.useController) pv.useController = false
                             if (pv.resizeMode != effectiveResizeMode) pv.resizeMode = effectiveResizeMode
                             if (pv.subtitleView?.visibility != View.GONE) pv.subtitleView?.visibility = View.GONE
-                            VideoEqualizerRenderer.applyToPlayerView(pv, videoEqState)
                         },
                         onRelease = { pv ->
                             VideoEqualizerRenderer.clearEffects(pv)
@@ -1029,10 +1039,9 @@ internal fun VaultVideoPlayerDialog(
                             }
                         },
                         update = { layout ->
-                            vaultVlcLayout = layout
-                            layout.keepScreenOn = isPlaying
+                            if (vaultVlcLayout !== layout) vaultVlcLayout = layout
+                            if (layout.keepScreenOn != isPlaying) layout.keepScreenOn = isPlaying
                             vlcController?.attachVideoLayout(layout)
-                            VideoEqualizerRenderer.applyToPlayerView(layout, videoEqState)
                         },
                         onRelease = { layout ->
                             VideoEqualizerRenderer.clearEffects(layout)

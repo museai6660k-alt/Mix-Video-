@@ -11,11 +11,15 @@ import android.view.ViewGroup
 import androidx.annotation.RequiresApi
 import com.example.playback.VideoEqualizerState
 
+import java.util.WeakHashMap
+
 /**
  * Applies real-time GPU [VideoEqualizerState] adjustments (Brightness, Contrast, Saturation,
  * Hue, Sharpness) directly to a [TextureView] inside a player view hierarchy with zero
  * decoder restarts and zero CPU frame copies.
  *
+ * - Caches the last applied state per view so repeated calls during control toggles or
+ *   recomposition never reallocate shaders/filters or invalidate HWUI hardware layers.
  * - API 33+: Uses [RenderEffect.createColorFilterEffect] chained with an AGSL unsharp-mask
  *   [RuntimeShader] for genuine GPU sharpness.
  * - API 31–32: Uses [RenderEffect.createColorFilterEffect] with subtle micro-contrast lift
@@ -40,12 +44,23 @@ object VideoEqualizerRenderer {
     """
 
     private var cachedSharpnessShader: Any? = null
+    private val lastAppliedStates = WeakHashMap<View, VideoEqualizerState>()
+    private val hasAppliedEffect = WeakHashMap<View, Boolean>()
 
     fun applyToPlayerView(root: View?, state: VideoEqualizerState) {
         if (root == null) return
         val targetView: View = findFirstTextureView(root) ?: root
         if (state.isDefault) {
+            if (hasAppliedEffect[targetView] != true) {
+                lastAppliedStates[targetView] = state
+                return
+            }
             clearEffects(targetView)
+            lastAppliedStates[targetView] = state
+            return
+        }
+
+        if (lastAppliedStates[targetView] == state && hasAppliedEffect[targetView] == true) {
             return
         }
 
@@ -54,15 +69,22 @@ object VideoEqualizerRenderer {
         } else {
             applyLegacyColorMatrix(targetView, state)
         }
+        lastAppliedStates[targetView] = state
+        hasAppliedEffect[targetView] = true
     }
 
     fun clearEffects(view: View?) {
         if (view == null) return
+        val targetView: View = findFirstTextureView(view) ?: view
+        lastAppliedStates.remove(view)
+        lastAppliedStates.remove(targetView)
+        val wasActive = (hasAppliedEffect.remove(view) == true) || (hasAppliedEffect.remove(targetView) == true)
+        if (!wasActive) return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                view.setRenderEffect(null)
+                targetView.setRenderEffect(null)
             }
-            view.setLayerType(View.LAYER_TYPE_NONE, null)
+            targetView.setLayerType(View.LAYER_TYPE_NONE, null)
         }
     }
 

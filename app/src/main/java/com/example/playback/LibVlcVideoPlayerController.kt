@@ -325,6 +325,7 @@ class LibVlcVideoPlayerController(
     }
 
     fun applyResizeMode(mode: ResizeModeOption) {
+        if (currentResizeMode == mode) return
         currentResizeMode = mode
         attachedLayout?.let { applyResizeModeInternal(mode, it) }
     }

@@ -1,9 +1,7 @@
 package com.example.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -36,7 +35,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -70,18 +69,22 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -107,6 +110,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.press3D
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerControlsOverlay(
     video: VideoItem,
@@ -162,6 +166,23 @@ fun PlayerControlsOverlay(
     var isUserScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
 
+    val controlsAlphaState = animateFloatAsState(
+        targetValue = if (controlsVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (controlsVisible) 150 else 130),
+        label = "playerControlsAlpha"
+    )
+    val latestControlsVisible by rememberUpdatedState(controlsVisible)
+    val isControlsPlaced by remember {
+        derivedStateOf { latestControlsVisible || controlsAlphaState.value > 0.005f }
+    }
+
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible && isUserScrubbing) {
+            isUserScrubbing = false
+            seekPreviewThumbnailProvider?.clearActiveRequest()
+        }
+    }
+
     val effectivePosition = if (isUserScrubbing) scrubPositionMs.toLong() else currentPositionMs
     val totalDuration = if (durationMs > 0) durationMs else video.durationMs.coerceAtLeast(1000L)
 
@@ -195,59 +216,60 @@ fun PlayerControlsOverlay(
             maxOf(16.dp, balancedCutoutSide)
         }
 
-        val topSafeInsets = WindowInsets.statusBars
+        val topSafeInsets = WindowInsets.statusBarsIgnoringVisibility
             .union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Top)
         val bottomSafeInsets = WindowInsets.navigationBars
             .union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Bottom)
 
+        val overlayVisibilityModifier = Modifier
+            .fillMaxSize()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (isControlsPlaced) {
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                } else {
+                    layout(constraints.maxWidth, constraints.maxHeight) {}
+                }
+            }
+            .graphicsLayer {
+                alpha = controlsAlphaState.value
+            }
+
         // Locked Mode: Shows only minimal lock button aligned with unified group edge
         if (isLocked) {
-            AnimatedVisibility(
-                visible = controlsVisible,
-                enter = fadeIn(animationSpec = tween(durationMillis = 150)),
-                exit = fadeOut(animationSpec = tween(durationMillis = 130)),
-                modifier = Modifier.fillMaxSize()
+            Box(
+                modifier = overlayVisibilityModifier
+                    .padding(start = groupStartPadding, end = groupEndPadding, top = 16.dp, bottom = 16.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
-                Box(
+                IconButton(
+                    onClick = onToggleLock,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = groupStartPadding, end = groupEndPadding, top = 16.dp, bottom = 16.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .size(48.dp)
+                        .press3D(Press3DStyle.ICON)
+                        .testTag("player_unlock_button")
                 ) {
-                    IconButton(
-                        onClick = onToggleLock,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .press3D(Press3DStyle.ICON)
-                            .testTag("player_unlock_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = strings.unlockControls,
-                            tint = MixBlue,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = strings.unlockControls,
+                        tint = MixBlue,
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
             return@BoxWithConstraints
         }
 
-        // Unlocked Controls Overlay: Clean Pure Transparent UI (Zero Dark Shading / No Vignette)
-        AnimatedVisibility(
-            visible = controlsVisible,
-            enter = fadeIn(animationSpec = tween(durationMillis = 150)),
-            exit = fadeOut(animationSpec = tween(durationMillis = 130)),
-            modifier = Modifier.fillMaxSize()
+        // Unlocked Controls Overlay: Persistent GPU-faded layer (zero composition teardown or relayout)
+        Box(
+            modifier = overlayVisibilityModifier
+                .background(Color.Transparent)
+                .padding(start = groupStartPadding, end = groupEndPadding)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Transparent)
-                    .padding(start = groupStartPadding, end = groupEndPadding)
-            ) {
 
 
                 // TOP CONTROLS BAR: Back button, scrolling title & badges on left, 4 action icons on right
@@ -295,7 +317,7 @@ fun PlayerControlsOverlay(
                             softWrap = false,
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                .basicMarquee(iterations = if (controlsVisible) Int.MAX_VALUE else 0)
                         )
 
                         Spacer(modifier = Modifier.width(6.dp))
@@ -926,7 +948,6 @@ fun PlayerControlsOverlay(
                         }
                     }
                 }
-            }
         }
     }
 }

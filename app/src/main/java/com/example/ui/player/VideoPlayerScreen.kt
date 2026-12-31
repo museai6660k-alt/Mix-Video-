@@ -746,26 +746,32 @@ fun VideoPlayerScreen(
     val shouldShowStatusBar = !effectivePipMode && controlsVisible && !isGestureActive && !isVideoEnded && !isAnyPrimaryOverlayOpen
     val shouldShowNavigationBar = !effectivePipMode && !isLandscape && !isFullscreen && !isAnyPrimaryOverlayOpen
 
+    val lastStatusBarVisible = remember(activity) { arrayOfNulls<Boolean>(1) }
+    val lastNavBarVisible = remember(activity) { arrayOfNulls<Boolean>(1) }
+
     LaunchedEffect(shouldShowStatusBar, shouldShowNavigationBar, effectivePipMode) {
         if (effectivePipMode) return@LaunchedEffect
         val currentWindow = activity?.window ?: return@LaunchedEffect
-        WindowCompat.setDecorFitsSystemWindows(currentWindow, false)
+        val statusChanged = lastStatusBarVisible[0] != shouldShowStatusBar
+        val navChanged = lastNavBarVisible[0] != shouldShowNavigationBar
+        if (!statusChanged && !navChanged) return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(currentWindow, currentWindow.decorView)
-        insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insetsController.isAppearanceLightStatusBars = false // Crisp white status text/icons on dark player
-
-        if (shouldShowStatusBar) {
-            insetsController.show(WindowInsetsCompat.Type.statusBars())
-        } else {
-            insetsController.hide(WindowInsetsCompat.Type.statusBars())
+        if (statusChanged) {
+            lastStatusBarVisible[0] = shouldShowStatusBar
+            if (shouldShowStatusBar) {
+                insetsController.show(WindowInsetsCompat.Type.statusBars())
+            } else {
+                insetsController.hide(WindowInsetsCompat.Type.statusBars())
+            }
         }
-
-        if (shouldShowNavigationBar) {
-            insetsController.show(WindowInsetsCompat.Type.navigationBars())
-        } else {
-            insetsController.hide(WindowInsetsCompat.Type.navigationBars())
+        if (navChanged) {
+            lastNavBarVisible[0] = shouldShowNavigationBar
+            if (shouldShowNavigationBar) {
+                insetsController.show(WindowInsetsCompat.Type.navigationBars())
+            } else {
+                insetsController.hide(WindowInsetsCompat.Type.navigationBars())
+            }
         }
-        androidx.core.view.ViewCompat.requestApplyInsets(currentWindow.decorView)
     }
 
     val isSystemDarkForBars = androidx.compose.foundation.isSystemInDarkTheme()
@@ -779,6 +785,9 @@ fun VideoPlayerScreen(
         }
         if (enterWindow != null) {
             WindowCompat.setDecorFitsSystemWindows(enterWindow, false)
+            val insetsController = WindowCompat.getInsetsController(enterWindow, enterWindow.decorView)
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.isAppearanceLightStatusBars = false // Crisp white status text/icons on dark player
             enterWindow.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                 val lp = enterWindow.attributes
@@ -1550,8 +1559,9 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Update current position ticker: Media3 polling only (LibVLC pushes TimeChanged events directly)
-    LaunchedEffect(exoPlayer, controlsVisible, isUsingLibVlc) {
+    // Update current position ticker: single stable coroutine (never cancelled/restarted on tap)
+    val latestControlsVisibleForTicker by rememberUpdatedState(controlsVisible)
+    LaunchedEffect(exoPlayer, isUsingLibVlc) {
         if (!isUsingLibVlc) {
             while (true) {
                 if (exoPlayer.isPlaying) {
@@ -1577,21 +1587,27 @@ fun VideoPlayerScreen(
                         bufferedPositionMs = nextBuf
                     }
                 }
-                delay(if (controlsVisible) 250L else 1000L)
+                delay(if (latestControlsVisibleForTicker) 250L else 1000L)
             }
         }
     }
 
-    // Immediate sync when controls appear
+    // Immediate sync when controls appear (only write changed values to avoid extra recomposition)
     LaunchedEffect(controlsVisible, isUsingLibVlc) {
         if (controlsVisible) {
-            currentPositionMs = seekCoordinator.resolveDisplayPosition(activeCurrentPositionMs())
+            val nextPos = seekCoordinator.resolveDisplayPosition(activeCurrentPositionMs())
+            if (currentPositionMs != nextPos) {
+                currentPositionMs = nextPos
+            }
             val playerDur = activeDurationMs()
-            if (playerDur > 0L && playerDur != C.TIME_UNSET) {
+            if (playerDur > 0L && playerDur != C.TIME_UNSET && durationMs != playerDur) {
                 durationMs = playerDur
             }
             if (!isUsingLibVlc) {
-                bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                val nextBuf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                if (bufferedPositionMs != nextBuf) {
+                    bufferedPositionMs = nextBuf
+                }
             }
         }
     }
@@ -2005,7 +2021,9 @@ fun VideoPlayerScreen(
                     }
                 },
                 update = { playerView ->
-                    activePlayerView = playerView
+                    if (activePlayerView !== playerView) {
+                        activePlayerView = playerView
+                    }
                     val targetPlayer = if (isInBackgroundAudioMode) null else exoPlayer
                     if (playerView.player !== targetPlayer) {
                         playerView.player = targetPlayer
@@ -2025,7 +2043,6 @@ fun VideoPlayerScreen(
                     if (playerView.resizeMode != targetResize) {
                         playerView.resizeMode = targetResize
                     }
-                    VideoEqualizerRenderer.applyToPlayerView(playerView, videoEqState)
                 },
                 onRelease = { view ->
                     VideoEqualizerRenderer.clearEffects(view)
@@ -2050,7 +2067,9 @@ fun VideoPlayerScreen(
                     }
                 },
                 update = { layout ->
-                    activeVlcLayout = layout
+                    if (activeVlcLayout !== layout) {
+                        activeVlcLayout = layout
+                    }
                     val targetKeepOn = !isInBackgroundAudioMode && (isPlaying || isBuffering)
                     if (layout.keepScreenOn != targetKeepOn) {
                         layout.keepScreenOn = targetKeepOn
