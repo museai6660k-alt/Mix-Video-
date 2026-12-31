@@ -50,6 +50,8 @@ import com.example.ui.theme.LocalAppFontFamily
 import com.example.ui.theme.LocalAppFontWeight
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.MixBlue
+import com.example.ui.theme.Press3DStyle
+import com.example.ui.theme.press3D
 
 enum class NavigationTab(
     val title: String,
@@ -149,6 +151,7 @@ fun CurvedBottomNavigation(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .press3D(style = Press3DStyle.NAV_TAB)
                         .clip(NavPillShape)
                         .clickable(
                             interactionSource = interactionSource,

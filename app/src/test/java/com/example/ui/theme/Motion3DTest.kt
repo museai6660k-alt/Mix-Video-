@@ -5,12 +5,19 @@ import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -190,6 +197,124 @@ class Motion3DTest {
                 Settings.Global.ANIMATOR_DURATION_SCALE,
                 original
             )
+        }
+    }
+
+    @Test
+    fun `device motion profile classifies hardware tiers accurately`() {
+        assertEquals(
+            MotionPerformanceTier.REDUCED,
+            DeviceMotionProfile.classify(totalRamMb = 12288L, cpuCores = 8, isLowRamDevice = false, isReducedMotion = true)
+        )
+        assertEquals(
+            MotionPerformanceTier.LOW,
+            DeviceMotionProfile.classify(totalRamMb = 8192L, cpuCores = 8, isLowRamDevice = true, isReducedMotion = false)
+        )
+        assertEquals(
+            MotionPerformanceTier.LOW,
+            DeviceMotionProfile.classify(totalRamMb = 2048L, cpuCores = 8, isLowRamDevice = false, isReducedMotion = false)
+        )
+        assertEquals(
+            MotionPerformanceTier.LOW,
+            DeviceMotionProfile.classify(totalRamMb = 6144L, cpuCores = 4, isLowRamDevice = false, isReducedMotion = false)
+        )
+        assertEquals(
+            MotionPerformanceTier.MID,
+            DeviceMotionProfile.classify(totalRamMb = 4096L, cpuCores = 8, isLowRamDevice = false, isReducedMotion = false)
+        )
+        assertEquals(
+            MotionPerformanceTier.HIGH,
+            DeviceMotionProfile.classify(totalRamMb = 8192L, cpuCores = 8, isLowRamDevice = false, isReducedMotion = false)
+        )
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun `press3D handles click and touch slop drag across all motion tiers`() {
+        var activeTier by mutableStateOf(MotionPerformanceTier.HIGH)
+        var clicks = 0
+        composeRule.setContent {
+            val tier = activeTier
+            CompositionLocalProvider(
+                LocalReducedMotion provides (tier == MotionPerformanceTier.REDUCED),
+                LocalMotionTier provides tier
+            ) {
+                Column(
+                    modifier = Modifier
+                        .size(width = 160.dp, height = 200.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(96.dp)
+                            .press3D(
+                                style = Press3DStyle.NAV_TAB,
+                                shadowShape = RoundedCornerShape(16.dp),
+                                restingElevation = 1.dp,
+                                pressedElevation = 5.dp
+                            )
+                            .combinedClickable(onClick = { clicks++ })
+                            .testTag("tier_button")
+                    ) {
+                        Text(tier.name)
+                    }
+                    Box(modifier = Modifier.size(400.dp))
+                }
+            }
+        }
+
+        MotionPerformanceTier.entries.forEach { tier ->
+            clicks = 0
+            composeRule.runOnUiThread { activeTier = tier }
+            composeRule.waitForIdle()
+
+            // Drag beyond touch slop in a scrollable container should cancel press without triggering click
+            composeRule.onNodeWithTag("tier_button").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -120f))
+                moveBy(Offset(0f, 120f))
+                up()
+            }
+            composeRule.waitForIdle()
+            assertEquals("Drag should not trigger click on tier $tier", 0, clicks)
+
+            // Normal tap should still trigger click immediately on all tiers
+            composeRule.onNodeWithTag("tier_button").performClick()
+            composeRule.waitForIdle()
+            assertEquals("Tap should trigger click on tier $tier", 1, clicks)
+        }
+    }
+
+    @Test
+    fun `screen3DEnter settles cleanly across motion tiers`() {
+        var activeTier by mutableStateOf(MotionPerformanceTier.HIGH)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val tier = activeTier
+            CompositionLocalProvider(
+                LocalReducedMotion provides (tier == MotionPerformanceTier.REDUCED),
+                LocalMotionTier provides tier
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(180.dp)
+                        .screen3DEnter(key = "screen_${tier.name}", direction = 1)
+                        .testTag("screen_enter")
+                ) {
+                    Text("Screen ${tier.name}")
+                }
+            }
+        }
+
+        MotionPerformanceTier.entries.forEach { tier ->
+            composeRule.runOnUiThread { activeTier = tier }
+            if (tier == MotionPerformanceTier.REDUCED) {
+                composeRule.mainClock.advanceTimeByFrame()
+                composeRule.onNodeWithTag("screen_enter").assertIsDisplayed()
+            } else {
+                composeRule.mainClock.advanceTimeBy(260L)
+                composeRule.onNodeWithTag("screen_enter").assertIsDisplayed()
+            }
         }
     }
 }

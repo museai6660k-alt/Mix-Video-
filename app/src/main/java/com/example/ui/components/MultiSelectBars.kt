@@ -50,9 +50,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.theme.LocalAppFontFamily
 import com.example.ui.theme.LocalThemeColors
+import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusFavorite
 import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
 
 /**
  * Clean circular checkbox badge rendered in multi-select mode without distorting list geometry.
@@ -117,7 +119,9 @@ fun MultiSelectTopBar(
         ) {
             IconButton(
                 onClick = onCancel,
-                modifier = Modifier.testTag("multi_select_cancel_button")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.ICON)
+                    .testTag("multi_select_cancel_button")
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
@@ -148,7 +152,9 @@ fun MultiSelectTopBar(
 
         TextButton(
             onClick = onToggleSelectAll,
-            modifier = Modifier.testTag("multi_select_all_button")
+            modifier = Modifier
+                .press3D(style = Press3DStyle.BUTTON)
+                .testTag("multi_select_all_button")
         ) {
             Icon(
                 imageVector = Icons.Outlined.CheckCircle,
@@ -282,6 +288,7 @@ private fun BulkActionItem(
     val effectiveTint = if (enabled) tint else tint.copy(alpha = 0.35f)
     Column(
         modifier = modifier
+            .press3D(style = Press3DStyle.BUTTON, enabled = enabled)
             .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp)
@@ -410,7 +417,9 @@ fun BulkOperationProgressDialog(
                 Spacer(modifier = Modifier.height(10.dp))
                 TextButton(
                     onClick = onCancel,
-                    modifier = Modifier.testTag("bulk_progress_cancel_button")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.BUTTON)
+                        .testTag("bulk_progress_cancel_button")
                 ) {
                     Text(
                         text = cancelLabel ?: strings.cancel,

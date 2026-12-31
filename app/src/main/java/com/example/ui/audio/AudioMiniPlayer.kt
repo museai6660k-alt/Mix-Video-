@@ -83,8 +83,11 @@ import com.example.data.model.formatDuration
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
+import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusFavorite
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -224,6 +227,7 @@ private fun AudioMiniPlayerContent(
                 .clip(cardShape)
                 .background(theme.card)
                 .border(1.dp, theme.border, cardShape)
+                .press3D(style = Press3DStyle.CARD)
                 .clickable(onClick = onClick)
                 .testTag("audio_mini_player")
         ) {
@@ -274,7 +278,9 @@ private fun AudioMiniPlayerContent(
 
                     IconButton(
                         onClick = onPrevious,
-                        modifier = Modifier.testTag("audio_mini_player_previous_button")
+                        modifier = Modifier
+                            .press3D(style = Press3DStyle.ICON)
+                            .testTag("audio_mini_player_previous_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipPrevious,
@@ -284,7 +290,10 @@ private fun AudioMiniPlayerContent(
                         )
                     }
 
-                    IconButton(onClick = onPlayPause) {
+                    IconButton(
+                        onClick = onPlayPause,
+                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                    ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (isPlaying) strings.pause else strings.play,
@@ -295,7 +304,9 @@ private fun AudioMiniPlayerContent(
 
                     IconButton(
                         onClick = onNext,
-                        modifier = Modifier.testTag("audio_mini_player_next_button")
+                        modifier = Modifier
+                            .press3D(style = Press3DStyle.ICON)
+                            .testTag("audio_mini_player_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipNext,
@@ -315,6 +326,7 @@ private fun AudioMiniPlayerContent(
                     .align(Alignment.TopEnd)
                     .padding(top = 4.dp, end = 4.dp)
                     .size(28.dp)
+                    .press3D(style = Press3DStyle.ICON)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = true, radius = 14.dp),
@@ -467,7 +479,9 @@ fun FullAudioPlayerSheet(
                     Box {
                         IconButton(
                             onClick = { isPlayerMenuOpen = true },
-                            modifier = Modifier.testTag("audio_player_more_button")
+                            modifier = Modifier
+                                .press3D(style = Press3DStyle.ICON)
+                                .testTag("audio_player_more_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
@@ -479,6 +493,7 @@ fun FullAudioPlayerSheet(
                             expanded = isPlayerMenuOpen,
                             onDismissRequest = { isPlayerMenuOpen = false },
                             modifier = Modifier
+                                .panel3DEnter(key = isPlayerMenuOpen)
                                 .background(theme.dialogBackground)
                                 .border(1.dp, theme.border, RoundedCornerShape(14.dp))
                         ) {
@@ -504,12 +519,17 @@ fun FullAudioPlayerSheet(
                                     isPlayerMenuOpen = false
                                     onOpenSleepTimer()
                                 },
-                                modifier = Modifier.testTag("audio_player_menu_sleep_timer")
+                                modifier = Modifier
+                                    .press3D(style = Press3DStyle.MENU_ITEM)
+                                    .testTag("audio_player_menu_sleep_timer")
                             )
                         }
                     }
 
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                    ) {
                         Icon(Icons.Filled.Close, contentDescription = strings.close, tint = theme.textSecondary)
                     }
                 }
@@ -581,7 +601,10 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(onClick = onToggleFavorite) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = strings.favorite,
@@ -610,7 +633,10 @@ fun FullAudioPlayerSheet(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onToggleShuffle) {
+                IconButton(
+                    onClick = onToggleShuffle,
+                    modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Shuffle,
                         contentDescription = strings.shuffle,
@@ -619,7 +645,10 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(onClick = onPrevious) {
+                IconButton(
+                    onClick = onPrevious,
+                    modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = strings.previous,
@@ -631,15 +660,11 @@ fun FullAudioPlayerSheet(
                 Box(
                     modifier = Modifier
                         .size(64.dp)
-                        .then(
-                            if (theme.isPremiumLight) {
-                                Modifier.shadow(
-                                    elevation = 8.dp,
-                                    shape = CircleShape,
-                                    ambientColor = theme.primary.copy(alpha = 0.28f),
-                                    spotColor = theme.primary.copy(alpha = 0.36f)
-                                )
-                            } else Modifier
+                        .press3D(
+                            style = Press3DStyle.PRIMARY_FAB,
+                            shadowShape = CircleShape,
+                            restingElevation = if (theme.isPremiumLight) 8.dp else 0.dp,
+                            pressedElevation = if (theme.isPremiumLight) 3.dp else 0.dp
                         )
                         .clip(CircleShape)
                         .background(theme.primary)
@@ -654,7 +679,10 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(onClick = onNext) {
+                IconButton(
+                    onClick = onNext,
+                    modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = strings.next,
@@ -663,7 +691,10 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(onClick = onToggleRepeat) {
+                IconButton(
+                    onClick = onToggleRepeat,
+                    modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Repeat,
                         contentDescription = strings.repeat,

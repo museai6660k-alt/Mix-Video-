@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.theme.MixBlue
+import com.example.ui.theme.Press3DStyle
+import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
 import kotlinx.coroutines.delay
 
 const val DEFAULT_ZOOM_INDICATOR_HIDE_DELAY_MS = 2500L
@@ -101,6 +104,8 @@ fun AutoHideZoomIndicator(
         Box(
             modifier = Modifier
                 .heightIn(min = 48.dp)
+                .press3D(style = Press3DStyle.BUTTON)
+                .panel3DEnter(key = isCurrentlyVisible)
                 .clickable(onClick = onResetClick)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("zoom_indicator_reset_button"),

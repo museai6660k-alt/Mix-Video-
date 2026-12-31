@@ -70,6 +70,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.language.LocalAppStrings
+import com.example.ui.theme.LocalMotionTier
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MotionPerformanceTier
 import com.example.ui.theme.RoyalBlue
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -245,6 +248,9 @@ fun PlayerGestureOverlay(
     val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val strings = LocalAppStrings.current
+    val motionTier = LocalMotionTier.current
+    val isReducedMotion = LocalReducedMotion.current
+    val effectiveMotionTier = if (isReducedMotion) MotionPerformanceTier.REDUCED else motionTier
     val hostWindow = remember(hostView, context) {
         PlayerBrightnessHelper.findHostWindow(hostView, context)
     }
@@ -951,54 +957,66 @@ fun PlayerGestureOverlay(
             }
     ) {
         // Smooth alpha & scale states for flicker-free, non-duplicated HUD rendering
+        val hudFadeMs = when (effectiveMotionTier) {
+            MotionPerformanceTier.HIGH -> 160
+            MotionPerformanceTier.MID -> 135
+            MotionPerformanceTier.LOW -> 100
+            MotionPerformanceTier.REDUCED -> 1
+        }
+        val hudFastMs = when (effectiveMotionTier) {
+            MotionPerformanceTier.HIGH -> 140
+            MotionPerformanceTier.MID -> 120
+            MotionPerformanceTier.LOW -> 95
+            MotionPerformanceTier.REDUCED -> 1
+        }
         val brightnessAlpha by animateFloatAsState(
             targetValue = if (brightnessHudVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 200),
+            animationSpec = tween(durationMillis = hudFadeMs),
             label = "brightness_alpha"
         )
 
         val volumeAlpha by animateFloatAsState(
             targetValue = if (volumeHudVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 200),
+            animationSpec = tween(durationMillis = hudFadeMs),
             label = "volume_alpha"
         )
 
         val seekBackwardAlpha by animateFloatAsState(
             targetValue = if (doubleTapSeekBackward) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "seek_backward_alpha"
         )
         val seekBackwardScale by animateFloatAsState(
             targetValue = if (doubleTapSeekBackward) 1f else 0.85f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "seek_backward_scale"
         )
 
         val seekForwardAlpha by animateFloatAsState(
             targetValue = if (doubleTapSeekForward) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "seek_forward_alpha"
         )
         val seekForwardScale by animateFloatAsState(
             targetValue = if (doubleTapSeekForward) 1f else 0.85f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "seek_forward_scale"
         )
 
         val centerToggleAlpha by animateFloatAsState(
             targetValue = if (centerPlayPauseHudVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "center_toggle_alpha"
         )
         val centerToggleScale by animateFloatAsState(
             targetValue = if (centerPlayPauseHudVisible) 1f else 0.8f,
-            animationSpec = tween(durationMillis = 160),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "center_toggle_scale"
         )
 
         val holdSpeedAlpha by animateFloatAsState(
             targetValue = if (holdSpeedHudVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 140),
+            animationSpec = tween(durationMillis = hudFastMs),
             label = "hold_speed_alpha"
         )
 
@@ -1013,6 +1031,10 @@ fun PlayerGestureOverlay(
                         alpha = seekBackwardAlpha
                         scaleX = seekBackwardScale
                         scaleY = seekBackwardScale
+                        if (effectiveMotionTier == MotionPerformanceTier.HIGH || effectiveMotionTier == MotionPerformanceTier.MID) {
+                            cameraDistance = 14f * density.density
+                            rotationY = 8f * (1f - seekBackwardAlpha)
+                        }
                     }
                     .testTag("double_tap_seek_backward_hud")
             ) {
@@ -1050,6 +1072,10 @@ fun PlayerGestureOverlay(
                         alpha = seekForwardAlpha
                         scaleX = seekForwardScale
                         scaleY = seekForwardScale
+                        if (effectiveMotionTier == MotionPerformanceTier.HIGH || effectiveMotionTier == MotionPerformanceTier.MID) {
+                            cameraDistance = 14f * density.density
+                            rotationY = -8f * (1f - seekForwardAlpha)
+                        }
                     }
                     .testTag("double_tap_seek_forward_hud")
             ) {
@@ -1084,7 +1110,18 @@ fun PlayerGestureOverlay(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 28.dp)
-                    .graphicsLayer { alpha = holdSpeedAlpha }
+                    .graphicsLayer {
+                        alpha = holdSpeedAlpha
+                        if (effectiveMotionTier != MotionPerformanceTier.REDUCED) {
+                            val s = 0.94f + 0.06f * holdSpeedAlpha
+                            scaleX = s
+                            scaleY = s
+                            if (effectiveMotionTier == MotionPerformanceTier.HIGH) {
+                                cameraDistance = 14f * density.density
+                                rotationX = 5f * (1f - holdSpeedAlpha)
+                            }
+                        }
+                    }
                     .testTag("player_hold_2x_indicator")
             ) {
                 Text(
@@ -1120,6 +1157,10 @@ fun PlayerGestureOverlay(
                         alpha = centerToggleAlpha
                         scaleX = centerToggleScale
                         scaleY = centerToggleScale
+                        if (effectiveMotionTier == MotionPerformanceTier.HIGH) {
+                            cameraDistance = 14f * density.density
+                            rotationX = 6f * (1f - centerToggleAlpha)
+                        }
                     }
                     .clip(CircleShape)
                     .background(Color(0x55000000))
@@ -1140,7 +1181,18 @@ fun PlayerGestureOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .graphicsLayer { alpha = brightnessAlpha }
+                    .graphicsLayer {
+                        alpha = brightnessAlpha
+                        if (effectiveMotionTier != MotionPerformanceTier.REDUCED) {
+                            val s = 0.93f + 0.07f * brightnessAlpha
+                            scaleX = s
+                            scaleY = s
+                            if (effectiveMotionTier == MotionPerformanceTier.HIGH || effectiveMotionTier == MotionPerformanceTier.MID) {
+                                cameraDistance = 14f * density.density
+                                rotationX = 5f * (1f - brightnessAlpha)
+                            }
+                        }
+                    }
                     .padding(16.dp)
             ) {
                 Icon(
@@ -1176,7 +1228,18 @@ fun PlayerGestureOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .graphicsLayer { alpha = volumeAlpha }
+                    .graphicsLayer {
+                        alpha = volumeAlpha
+                        if (effectiveMotionTier != MotionPerformanceTier.REDUCED) {
+                            val s = 0.93f + 0.07f * volumeAlpha
+                            scaleX = s
+                            scaleY = s
+                            if (effectiveMotionTier == MotionPerformanceTier.HIGH || effectiveMotionTier == MotionPerformanceTier.MID) {
+                                cameraDistance = 14f * density.density
+                                rotationX = 5f * (1f - volumeAlpha)
+                            }
+                        }
+                    }
                     .padding(16.dp)
             ) {
                 Icon(
@@ -1209,7 +1272,7 @@ fun PlayerGestureOverlay(
         // Clean Floating Horizontal Swipe-to-Seek HUD
         val horizontalSeekAlpha by animateFloatAsState(
             targetValue = if (horizontalSeekHudVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 120),
+            animationSpec = tween(durationMillis = if (effectiveMotionTier == MotionPerformanceTier.REDUCED) 1 else 115),
             label = "horizontal_seek_alpha"
         )
         if (horizontalSeekAlpha > 0.01f) {
@@ -1220,7 +1283,18 @@ fun PlayerGestureOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .graphicsLayer { alpha = horizontalSeekAlpha }
+                    .graphicsLayer {
+                        alpha = horizontalSeekAlpha
+                        if (effectiveMotionTier != MotionPerformanceTier.REDUCED) {
+                            val s = 0.94f + 0.06f * horizontalSeekAlpha
+                            scaleX = s
+                            scaleY = s
+                            if (effectiveMotionTier == MotionPerformanceTier.HIGH) {
+                                cameraDistance = 14f * density.density
+                                rotationX = 4f * (1f - horizontalSeekAlpha)
+                            }
+                        }
+                    }
                     .padding(16.dp)
             ) {
                 Icon(

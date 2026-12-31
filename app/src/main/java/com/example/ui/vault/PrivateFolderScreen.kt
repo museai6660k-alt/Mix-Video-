@@ -162,11 +162,14 @@ import com.example.ui.theme.GlassBorderBrush
 import com.example.ui.theme.GlassBorderSubtleBrush
 import com.example.ui.theme.MixBlue
 import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
+import com.example.ui.theme.screen3DEnter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -762,7 +765,8 @@ fun PrivateFolderScreen(
                                 }
                                 onBack()
                             }
-                        }
+                        },
+                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
                     ) {
                         Box(
                             modifier = Modifier
@@ -833,7 +837,9 @@ fun PrivateFolderScreen(
                     ) {
                         IconButton(
                             onClick = { showSecurityDialog = true },
-                            modifier = Modifier.testTag("vault_security_settings_button")
+                            modifier = Modifier
+                                .press3D(style = Press3DStyle.ICON)
+                                .testTag("vault_security_settings_button")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -863,7 +869,8 @@ fun PrivateFolderScreen(
                                 failedThumbnailKeys.clear()
                                 clearTempFilesAsync()
                                 Toast.makeText(context, strings.vaultLocked, Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            modifier = Modifier.press3D(style = Press3DStyle.ICON)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1095,6 +1102,7 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
+                                                            .press3D(style = Press3DStyle.ICON, enabled = !isLockedOut && isPinConfigured)
                                                             .testTag("vault_pin_key_bio")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E293B) else Color(0xFFEBF5FF))
@@ -1117,6 +1125,7 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
+                                                            .press3D(style = Press3DStyle.ICON, enabled = enteredPin.isNotEmpty() && !isLockedOut)
                                                             .testTag("vault_pin_key_del")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E2433) else Color(0xFFF1F5F9))
@@ -1142,6 +1151,7 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
+                                                            .press3D(style = Press3DStyle.BUTTON, enabled = !isLockedOut && enteredPin.length < 4)
                                                             .testTag("vault_pin_key_$key")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E2433) else Color(0xFFF8FAFC))
@@ -1228,7 +1238,9 @@ fun PrivateFolderScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     TextButton(
                                         onClick = { showRecoveryDialog = true },
-                                        modifier = Modifier.testTag("vault_forgot_pin_button")
+                                        modifier = Modifier
+                                            .press3D(style = Press3DStyle.BUTTON)
+                                            .testTag("vault_forgot_pin_button")
                                     ) {
                                         Text(
                                             text = "Forgot PIN?",
@@ -1271,7 +1283,11 @@ fun PrivateFolderScreen(
                         selectedItemIds + item.id
                     }
                 }
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .screen3DEnter(key = "vault_unlocked", direction = 1)
+                ) {
                     if (isSelectionMode) {
                         val visibleIds = remember(filteredItems) { filteredItems.map { it.id }.toSet() }
                         val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedItemIds }
@@ -1304,7 +1320,9 @@ fun PrivateFolderScreen(
                                 Tab(
                                     selected = selectedFilterTab == index,
                                     onClick = { selectedFilterTab = index },
-                                    modifier = Modifier.testTag("vault_filter_tab_$index"),
+                                    modifier = Modifier
+                                        .press3D(style = Press3DStyle.NAV_TAB)
+                                        .testTag("vault_filter_tab_$index"),
                                     text = {
                                         Text(
                                             text = label,
@@ -1335,7 +1353,9 @@ fun PrivateFolderScreen(
                                 Tab(
                                     selected = selectedFilterTab == index,
                                     onClick = { selectedFilterTab = index },
-                                    modifier = Modifier.testTag("vault_filter_tab_$index"),
+                                    modifier = Modifier
+                                        .press3D(style = Press3DStyle.NAV_TAB)
+                                        .testTag("vault_filter_tab_$index"),
                                     text = {
                                         Text(
                                             text = label,
@@ -1405,6 +1425,7 @@ fun PrivateFolderScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
+                                        .press3D(style = Press3DStyle.BUTTON)
                                         .heightIn(min = 48.dp)
                                         .testTag("vault_empty_import_button")
                                 ) {
@@ -1574,6 +1595,7 @@ fun PrivateFolderScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(16.dp)
+                                    .press3D(style = Press3DStyle.PRIMARY_FAB)
                                     .widthIn(max = 260.dp)
                                     .testTag("vault_import_fab")
                             ) {
@@ -1701,7 +1723,9 @@ fun PrivateFolderScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         TextButton(
                             onClick = { VaultRestoreCoordinator.cancelRestore() },
-                            modifier = Modifier.testTag("vault_restore_cancel_button")
+                            modifier = Modifier
+                                .press3D(style = Press3DStyle.BUTTON)
+                                .testTag("vault_restore_cancel_button")
                         ) {
                             Text(
                                 text = strings.cancelRestore,
@@ -1785,7 +1809,9 @@ fun PrivateFolderScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         TextButton(
                             onClick = { activeImportJob?.cancel() },
-                            modifier = Modifier.testTag("vault_import_cancel_button")
+                            modifier = Modifier
+                                .press3D(style = Press3DStyle.BUTTON)
+                                .testTag("vault_import_cancel_button")
                         ) {
                             Text(
                                 text = strings.cancelImport,
@@ -1903,14 +1929,16 @@ fun PrivateFolderScreen(
                             loadItems()
                             Toast.makeText(context, strings.itemPermanentlyDeleted, Toast.LENGTH_SHORT).show()
                         }
-                    }
+                    },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.delete, color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { itemPendingDelete = null }
+                    onClick = { itemPendingDelete = null },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -1957,14 +1985,16 @@ fun PrivateFolderScreen(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                    }
+                    },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.delete, color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { bulkPendingDelete = emptyList() }
+                    onClick = { bulkPendingDelete = emptyList() },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -2048,14 +2078,17 @@ fun PrivateFolderScreen(
                             VaultRestoreCoordinator.dismissPermissionRequest(context)
                         }
                     },
-                    modifier = Modifier.testTag("vault_grant_folder_access_button")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.BUTTON)
+                        .testTag("vault_grant_folder_access_button")
                 ) {
                     Text(strings.restoreGrantFolderAccess, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { VaultRestoreCoordinator.dismissPermissionRequest(context) }
+                    onClick = { VaultRestoreCoordinator.dismissPermissionRequest(context) },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -2079,7 +2112,8 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { restoreErrorMessage = null }
+                    onClick = { restoreErrorMessage = null },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2100,7 +2134,8 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { publicDeleteWarningMessage = null }
+                    onClick = { publicDeleteWarningMessage = null },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2121,7 +2156,8 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { importSummaryMessage = null }
+                    onClick = { importSummaryMessage = null },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2179,7 +2215,8 @@ fun PrivateFolderScreen(
                                 finishBatchCallback()
                             }
                         }
-                    }
+                    },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.keepAsCopy, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2202,7 +2239,8 @@ fun PrivateFolderScreen(
                                 finishBatchCallback()
                             }
                         }
-                    }
+                    },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -2295,6 +2333,7 @@ fun PrivateFolderScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 44.dp)
                                     .testTag("vault_mode_move")
                                     .clip(RoundedCornerShape(9.dp))
@@ -2314,6 +2353,7 @@ fun PrivateFolderScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 44.dp)
                                     .testTag("vault_mode_copy")
                                     .clip(RoundedCornerShape(9.dp))
@@ -2344,6 +2384,7 @@ fun PrivateFolderScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 40.dp)
                                     .testTag("vault_mode_move")
                                     .clip(RoundedCornerShape(9.dp))
@@ -2365,6 +2406,7 @@ fun PrivateFolderScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 40.dp)
                                     .testTag("vault_mode_copy")
                                     .clip(RoundedCornerShape(9.dp))
@@ -2392,6 +2434,7 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .press3D(style = Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2440,6 +2483,7 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .press3D(style = Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2482,6 +2526,7 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .press3D(style = Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2522,7 +2567,9 @@ fun PrivateFolderScreen(
 
                     TextButton(
                         onClick = { showImportSourceDialog = false },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .press3D(style = Press3DStyle.BUTTON)
                     ) {
                         Text(strings.cancel, color = theme.textSecondary, fontWeight = FontWeight.SemiBold)
                     }
@@ -2565,6 +2612,7 @@ internal fun VaultItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .press3D(style = Press3DStyle.CARD)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) theme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .border(
@@ -2733,7 +2781,9 @@ internal fun VaultItemRow(
         Box {
             IconButton(
                 onClick = { showMenu = true },
-                modifier = Modifier.testTag("vault_item_menu_${item.id}")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.ICON)
+                    .testTag("vault_item_menu_${item.id}")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
@@ -2747,6 +2797,7 @@ internal fun VaultItemRow(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
                 modifier = Modifier
+                    .panel3DEnter(key = showMenu)
                     .background(theme.dialogBackground)
                     .border(1.dp, theme.border, RoundedCornerShape(16.dp))
                     .testTag("vault_overflow_menu")
@@ -2773,7 +2824,9 @@ internal fun VaultItemRow(
                         showMenu = false
                         onToggleFavorite()
                     },
-                    modifier = Modifier.testTag("vault_menu_favorite")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("vault_menu_favorite")
                 )
 
                 DropdownMenuItem(
@@ -2798,7 +2851,9 @@ internal fun VaultItemRow(
                         showMenu = false
                         onRename()
                     },
-                    modifier = Modifier.testTag("vault_menu_rename")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("vault_menu_rename")
                 )
 
                 DropdownMenuItem(
@@ -2823,7 +2878,9 @@ internal fun VaultItemRow(
                         showMenu = false
                         onRestore()
                     },
-                    modifier = Modifier.testTag("vault_menu_restore")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("vault_menu_restore")
                 )
 
                 DropdownMenuItem(
@@ -2848,7 +2905,9 @@ internal fun VaultItemRow(
                         showMenu = false
                         onShowInfo()
                     },
-                    modifier = Modifier.testTag("vault_menu_info")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("vault_menu_info")
                 )
 
                 DropdownMenuItem(
@@ -2873,7 +2932,9 @@ internal fun VaultItemRow(
                         showMenu = false
                         onDelete()
                     },
-                    modifier = Modifier.testTag("vault_menu_delete")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("vault_menu_delete")
                 )
             }
         }
@@ -2936,7 +2997,8 @@ private fun VaultItemInformationDialog(
                         fontWeight = FontWeight.Bold
                     )
                     IconButton(
-                        onClick = onDismiss
+                        onClick = onDismiss,
+                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -2968,6 +3030,7 @@ private fun VaultItemInformationDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .press3D(style = Press3DStyle.BUTTON)
                         .heightIn(min = 48.dp)
                         .testTag("vault_info_close_button")
                 ) {
@@ -3296,7 +3359,9 @@ private fun SecureVaultPlayerDialog(
                     ) {
                         IconButton(
                             onClick = { vlcController?.togglePlayPause() },
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                         ) {
                             Icon(
                                 imageVector = if (vlcIsPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -3404,6 +3469,7 @@ private fun SecureVaultPlayerDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 48.dp)
                             ) {
                                 Text(strings.switchToFfmpegSoftware, textAlign = TextAlign.Center)
@@ -3420,6 +3486,7 @@ private fun SecureVaultPlayerDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 48.dp)
                             ) {
                                 Text(strings.playVideoWithoutAudio, color = Color.White, textAlign = TextAlign.Center)
@@ -3430,6 +3497,7 @@ private fun SecureVaultPlayerDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .heightIn(min = 48.dp)
                         ) {
                             Text(strings.close, color = Color.White, textAlign = TextAlign.Center)
@@ -3445,6 +3513,7 @@ private fun SecureVaultPlayerDialog(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(12.dp)
+                    .press3D(style = Press3DStyle.ICON)
             ) {
                 Box(
                     modifier = Modifier

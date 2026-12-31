@@ -112,10 +112,10 @@ class ColdStartBgAudioAndVaultPlayerTest {
         composeTestRule.mainClock.advanceTimeByFrame()
         composeTestRule.onNodeWithTag("splash_screen").assertIsDisplayed()
 
-        // Splash remains visible just before 4000ms and dismisses right at 4000ms
-        composeTestRule.mainClock.advanceTimeBy(3900L)
+        // Splash remains visible just before 1800ms and dismisses right after 1800ms
+        composeTestRule.mainClock.advanceTimeBy(1700L)
         composeTestRule.onNodeWithTag("splash_screen").assertIsDisplayed()
-        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.mainClock.advanceTimeBy(200L)
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
 

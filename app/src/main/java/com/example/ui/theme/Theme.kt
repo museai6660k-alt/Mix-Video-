@@ -319,10 +319,12 @@ fun MixVideoTheme(
     }
 
     val reducedMotion = rememberIsReducedMotionEnabled()
+    val motionTier = rememberDeviceMotionTier(reducedMotion)
 
     CompositionLocalProvider(
         LocalThemeColors provides themeColors,
         LocalReducedMotion provides reducedMotion,
+        LocalMotionTier provides motionTier,
         LocalAppFontWeight provides fontWeightOption,
         LocalAppFontSize provides fontSizeOption,
         LocalAppFontFamily provides activeFontFamily,

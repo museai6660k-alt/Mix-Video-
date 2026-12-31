@@ -229,6 +229,7 @@ fun RenameMediaDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .testTag("rename_cancel_button")
                     ) {
                         Text(
@@ -251,6 +252,7 @@ fun RenameMediaDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .press3D(style = Press3DStyle.BUTTON, enabled = canConfirm)
                             .testTag("rename_confirm_button")
                     ) {
                         Text(

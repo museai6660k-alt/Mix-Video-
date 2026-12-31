@@ -83,6 +83,7 @@ import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.MixVideoTheme
 import com.example.ui.theme.getThemeColors
+import com.example.ui.theme.screen3DEnter
 import com.example.ui.vault.PrivateFolderScreen
 import kotlinx.coroutines.flow.StateFlow
 
@@ -132,10 +133,11 @@ object ComposeAppHost {
             }
             val isDark = themeColors.isDark
 
-            LaunchedEffect(isDark) {
+            LaunchedEffect(isDark, isNativeSplashVisible) {
+                val effectiveDarkBars = if (isNativeSplashVisible) false else isDark
                 val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                controller.isAppearanceLightStatusBars = !isDark
-                controller.isAppearanceLightNavigationBars = !isDark
+                controller.isAppearanceLightStatusBars = !effectiveDarkBars
+                controller.isAppearanceLightNavigationBars = !effectiveDarkBars
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     activity.window.isNavigationBarContrastEnforced = false
                 }
@@ -225,6 +227,7 @@ fun MixVideoApp(
         ) {
             SplashScreen(
                 onFinishSplash = { isSplashVisible = false },
+                isHomeContentReady = isMainContentReady,
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { onFirstFrameReady() }
@@ -253,6 +256,8 @@ private fun MainAppContent(
     audioViewModel: AudioViewModel = providedAudioViewModel ?: viewModel()
 ) {
     var selectedTab by remember { mutableStateOf(NavigationTab.HOME) }
+    var tabSwitchNonce by remember { mutableStateOf(0) }
+    var tabDirection by remember { mutableStateOf(1) }
     var activeVideo by remember { mutableStateOf(initialVideo) }
     var activePlaylist by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var activeResumePosition by remember { mutableLongStateOf(0L) }
@@ -527,17 +532,23 @@ private fun MainAppContent(
     }
 
     if (showPrivateFolder) {
-        PrivateFolderScreen(
-            onBack = {
-                showPrivateFolder = false
-                if (com.example.data.repository.MediaRepository.isVideoCacheInvalid()) {
-                    homeViewModel.loadVideos(forceRefresh = true)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .screen3DEnter(key = "private_vault", direction = 1)
+        ) {
+            PrivateFolderScreen(
+                onBack = {
+                    showPrivateFolder = false
+                    if (com.example.data.repository.MediaRepository.isVideoCacheInvalid()) {
+                        homeViewModel.loadVideos(forceRefresh = true)
+                    }
+                    if (com.example.data.repository.MediaRepository.isAudioCacheInvalid()) {
+                        audioViewModel.loadAudios(forceRefresh = true)
+                    }
                 }
-                if (com.example.data.repository.MediaRepository.isAudioCacheInvalid()) {
-                    audioViewModel.loadAudios(forceRefresh = true)
-                }
-            }
-        )
+            )
+        }
     } else if (activeVideo != null) {
         VideoPlayerScreen(
             video = activeVideo!!,
@@ -645,7 +656,18 @@ private fun MainAppContent(
                     visitedTabs.forEach { tab ->
                         key(tab) {
                             val isActive = tab == selectedTab
-                            InstantTabPane(isActive = isActive) {
+                            val tabAnimModifier = if (isActive && tabSwitchNonce > 0) {
+                                Modifier.screen3DEnter(
+                                    key = tab to tabSwitchNonce,
+                                    direction = tabDirection
+                                )
+                            } else {
+                                Modifier
+                            }
+                            InstantTabPane(
+                                isActive = isActive,
+                                modifier = tabAnimModifier
+                            ) {
                                 when (tab) {
                                     NavigationTab.HOME -> {
                                         HomeScreen(
@@ -719,6 +741,8 @@ private fun MainAppContent(
                     val handleTabSelected: (NavigationTab) -> Unit = remember {
                         { tab ->
                             if (tab != selectedTab) {
+                                tabDirection = if (tab.ordinal > selectedTab.ordinal) 1 else -1
+                                tabSwitchNonce++
                                 if (tab !in visitedTabs) {
                                     visitedTabs = visitedTabs + tab
                                 }
@@ -840,12 +864,13 @@ private fun MainAppContent(
 @Composable
 private fun InstantTabPane(
     isActive: Boolean,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val semanticsModifier = if (isActive) Modifier else Modifier.clearAndSetSemantics {}
     Layout(
         content = content,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .then(semanticsModifier)
     ) { measurables, constraints ->

@@ -223,6 +223,7 @@ fun RightSideFloatingPanelOverlay(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("panel_close_button")
                         ) {
                             Icon(
@@ -300,6 +301,7 @@ fun PlaybackSpeedBottomSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 46.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSelected) MixBlue else PlayerPanelCardBackground)
@@ -383,6 +385,7 @@ fun MoreOptionsBottomSheet(
                     val isSelected = kotlin.math.abs(playbackSpeed - speed) < 0.01f
                     Box(
                         modifier = Modifier
+                            .press3D(style = Press3DStyle.BUTTON)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) MixBlue else PlayerPanelCardBackground)
                             .border(
@@ -424,6 +427,7 @@ fun MoreOptionsBottomSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isSelected) Color(0x330099FF) else PlayerPanelCardBackground)
                             .border(
@@ -490,6 +494,7 @@ fun MoreOptionsBottomSheet(
                     checked = isLooping,
                     onCheckedChange = onToggleLoop,
                     modifier = Modifier
+                        .press3D(style = Press3DStyle.ICON)
                         .testTag("player_setting_loop_switch"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
@@ -507,6 +512,7 @@ fun MoreOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .press3D(style = Press3DStyle.CARD)
                     .testTag("player_setting_audio_track_card")
                     .heightIn(min = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -558,6 +564,7 @@ fun MoreOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .press3D(style = Press3DStyle.CARD)
                     .testTag("player_setting_subtitle_card")
                     .heightIn(min = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -609,6 +616,7 @@ fun MoreOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .press3D(style = Press3DStyle.CARD)
                     .testTag("player_setting_sleep_timer_card")
                     .heightIn(min = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -660,6 +668,7 @@ fun MoreOptionsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .press3D(style = Press3DStyle.CARD)
                     .testTag("player_setting_info_card")
                     .heightIn(min = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -711,6 +720,7 @@ fun MoreOptionsBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .press3D(style = Press3DStyle.CARD)
                         .testTag("player_setting_delete_card")
                         .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(12.dp))
@@ -833,6 +843,7 @@ fun AudioTrackSelectionDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .press3D(style = Press3DStyle.CARD)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isSelected) Color(0x330099FF) else PlayerPanelCardBackground)
                             .border(
@@ -908,6 +919,7 @@ fun SimpleTrackSelectionDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .press3D(style = Press3DStyle.CARD)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (isSelected) Color(0x330099FF) else PlayerPanelCardBackground)
                         .border(
@@ -990,6 +1002,7 @@ fun VideoPlaylistBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .press3D(style = Press3DStyle.CARD)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isPlaying) Color(0x330099FF) else PlayerPanelCardBackground)
                             .border(

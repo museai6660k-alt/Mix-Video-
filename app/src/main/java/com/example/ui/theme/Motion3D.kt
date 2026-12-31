@@ -1,14 +1,14 @@
 package com.example.ui.theme
 
+import android.app.ActivityManager
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,32 +18,69 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private val PressDownSpec = tween<Float>(durationMillis = 65, easing = FastOutSlowInEasing)
-private val ReleaseSpringSpec = spring<Float>(
-    dampingRatio = 0.7f,
-    stiffness = Spring.StiffnessMedium
+private val SmoothDecelEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val PressDownHighSpec = tween<Float>(durationMillis = 55, easing = FastOutSlowInEasing)
+private val PressDownLowSpec = tween<Float>(durationMillis = 42, easing = FastOutSlowInEasing)
+private val ReleaseSpringHighSpec = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 950f
 )
+private val ReleaseSpringMidSpec = spring<Float>(
+    dampingRatio = 0.78f,
+    stiffness = 1150f
+)
+private val ReleaseLowSpec = tween<Float>(durationMillis = 75, easing = FastOutSlowInEasing)
+
+/**
+ * Hardware-adaptive motion fidelity tier.
+ */
+enum class MotionPerformanceTier {
+    HIGH,
+    MID,
+    LOW,
+    REDUCED
+}
 
 /**
  * Provides whether Android's Reduce Motion accessibility preference is active
  * (Settings.Global.ANIMATOR_DURATION_SCALE == 0f).
  */
 val LocalReducedMotion = compositionLocalOf { false }
+
+/**
+ * Provides the adaptive device motion tier for scaling 3D perspective & shadows cleanly.
+ */
+val LocalMotionTier = compositionLocalOf { MotionPerformanceTier.HIGH }
 
 internal fun readReducedMotionSetting(context: Context): Boolean = try {
     Settings.Global.getFloat(
@@ -53,6 +90,57 @@ internal fun readReducedMotionSetting(context: Context): Boolean = try {
     ) == 0f
 } catch (_: Exception) {
     false
+}
+
+object DeviceMotionProfile {
+    fun classify(
+        totalRamMb: Long,
+        cpuCores: Int,
+        isLowRamDevice: Boolean,
+        isReducedMotion: Boolean
+    ): MotionPerformanceTier {
+        if (isReducedMotion) return MotionPerformanceTier.REDUCED
+        if (isLowRamDevice) return MotionPerformanceTier.LOW
+        if (totalRamMb in 1L until 3072L || cpuCores <= 4) return MotionPerformanceTier.LOW
+        if (totalRamMb in 1L until 5632L) return MotionPerformanceTier.MID
+        return MotionPerformanceTier.HIGH
+    }
+
+    fun resolve(context: Context, isReducedMotion: Boolean = readReducedMotionSetting(context)): MotionPerformanceTier {
+        if (isReducedMotion) return MotionPerformanceTier.REDUCED
+        val am = try {
+            context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        } catch (_: Exception) {
+            null
+        }
+        val isLowRam = try {
+            am?.isLowRamDevice == true
+        } catch (_: Exception) {
+            false
+        }
+        val totalRamMb = try {
+            if (am != null) {
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                memInfo.totalMem / (1024L * 1024L)
+            } else {
+                0L
+            }
+        } catch (_: Exception) {
+            0L
+        }
+        val cores = try {
+            Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        } catch (_: Exception) {
+            4
+        }
+        return classify(
+            totalRamMb = totalRamMb,
+            cpuCores = cores,
+            isLowRamDevice = isLowRam,
+            isReducedMotion = false
+        )
+    }
 }
 
 @Composable
@@ -78,20 +166,31 @@ fun rememberIsReducedMotionEnabled(): Boolean {
     return reducedMotion
 }
 
+@Composable
+fun rememberDeviceMotionTier(
+    reducedMotion: Boolean = rememberIsReducedMotionEnabled()
+): MotionPerformanceTier {
+    val context = LocalContext.current
+    return remember(context, reducedMotion) {
+        DeviceMotionProfile.resolve(context, isReducedMotion = reducedMotion)
+    }
+}
+
 /**
- * Presets for subtle, GPU-accelerated press/depth micro-animations.
- * Resting state is exact identity (scale=1f, translationY=0f).
+ * Presets for subtle, GPU-accelerated 3D press/depth micro-animations.
+ * Resting state is exact identity (scale=1f, rotationX=0f, translationY=0f).
  */
 enum class Press3DStyle(
     val pressedScale: Float,
     val pressedRotationX: Float,
     val pressedTranslationYDp: Float
 ) {
-    BUTTON(pressedScale = 0.955f, pressedRotationX = 0f, pressedTranslationYDp = 1.0f),
-    ICON(pressedScale = 0.90f, pressedRotationX = 0f, pressedTranslationYDp = 0.5f),
-    CARD(pressedScale = 0.98f, pressedRotationX = 0f, pressedTranslationYDp = 0.75f),
-    MENU_ITEM(pressedScale = 0.97f, pressedRotationX = 0f, pressedTranslationYDp = 0.5f),
-    PRIMARY_FAB(pressedScale = 0.93f, pressedRotationX = 0f, pressedTranslationYDp = 1.0f)
+    BUTTON(pressedScale = 0.945f, pressedRotationX = 4.5f, pressedTranslationYDp = 1.2f),
+    ICON(pressedScale = 0.89f, pressedRotationX = 3.5f, pressedTranslationYDp = 0.7f),
+    CARD(pressedScale = 0.978f, pressedRotationX = 2.6f, pressedTranslationYDp = 0.9f),
+    MENU_ITEM(pressedScale = 0.968f, pressedRotationX = 2.2f, pressedTranslationYDp = 0.6f),
+    PRIMARY_FAB(pressedScale = 0.92f, pressedRotationX = 5.0f, pressedTranslationYDp = 1.3f),
+    NAV_TAB(pressedScale = 0.91f, pressedRotationX = 4.0f, pressedTranslationYDp = 0.8f)
 }
 
 fun themeMotionShadowColor(theme: AppThemeColors): Color =
@@ -101,141 +200,418 @@ fun themeMotionSpotColor(theme: AppThemeColors): Color =
     if (theme.isDark) Color(0x3838B6FF) else Color(0x2800A2FF)
 
 /**
- * Applies a lightweight, non-consuming, GPU-only press & spring-release animation.
+ * Applies a zero-allocation-at-rest, non-consuming, GPU-only 3D press & spring-release animation.
  *
- * - Observes pointer events on [PointerEventPass.Initial] without calling consume(),
- *   preserving exact ripple, click, long-press, focus, and accessibility behavior.
- * - Reads the animated progress inside [graphicsLayer] only, avoiding per-frame recomposition.
- * - Pass [shadowShape] only for surfaced shapes (never transparent icons) to avoid box halos.
- * - Respects [LocalReducedMotion] by becoming a no-op when disabled.
+ * - Implemented as a pure [ModifierNodeElement] so lazy lists and buttons incur zero slot-table,
+ *   coroutine, or `Animatable` overhead while idle or scrolling.
+ * - Observes pointer events on [PointerEventPass.Initial] without calling `consume()`,
+ *   preserving immediate click, long-click, scroll, slider drag, ripple, and test behavior.
+ * - Scales 3D perspective (`rotationX` + `cameraDistance`), shadow elevation, and spring physics
+ *   automatically according to [LocalMotionTier] and [LocalReducedMotion].
  */
-@Composable
 fun Modifier.press3D(
     style: Press3DStyle = Press3DStyle.BUTTON,
     enabled: Boolean = true,
     shadowShape: Shape? = null,
     restingElevation: Dp = 0.dp,
     pressedElevation: Dp = 0.dp
-): Modifier {
-    if (!enabled || LocalReducedMotion.current) {
-        return this
+): Modifier = this.then(
+    Press3DElement(
+        style = style,
+        enabled = enabled,
+        shadowShape = shadowShape,
+        restingElevation = restingElevation,
+        pressedElevation = pressedElevation
+    )
+)
+
+private data class Press3DElement(
+    val style: Press3DStyle,
+    val enabled: Boolean,
+    val shadowShape: Shape?,
+    val restingElevation: Dp,
+    val pressedElevation: Dp
+) : ModifierNodeElement<Press3DNode>() {
+    override fun create(): Press3DNode = Press3DNode(
+        style = style,
+        enabled = enabled,
+        shadowShape = shadowShape,
+        restingElevation = restingElevation,
+        pressedElevation = pressedElevation
+    )
+
+    override fun update(node: Press3DNode) {
+        node.updateParams(
+            style = style,
+            enabled = enabled,
+            shadowShape = shadowShape,
+            restingElevation = restingElevation,
+            pressedElevation = pressedElevation
+        )
     }
 
-    val progress = remember { Animatable(0f) }
-
-    val ambientColor: Color
-    val spotColor: Color
-    if (shadowShape != null) {
-        val theme = LocalThemeColors.current
-        ambientColor = remember(theme.isDark) { themeMotionShadowColor(theme) }
-        spotColor = remember(theme.isDark) { themeMotionSpotColor(theme) }
-    } else {
-        ambientColor = Color.Transparent
-        spotColor = Color.Transparent
+    override fun InspectorInfo.inspectableProperties() {
+        name = "press3D"
+        properties["style"] = style
+        properties["enabled"] = enabled
+        properties["restingElevation"] = restingElevation
+        properties["pressedElevation"] = pressedElevation
     }
+}
 
-    return this
-        .pointerInput(style) {
-            val maxSlopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
-            coroutineScope {
-                val animScope = this
-                var activeAnim: Job? = null
-                awaitEachGesture {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = PointerEventPass.Initial
-                    )
-                    val downPos = down.position
-                    activeAnim?.cancel()
-                    activeAnim = animScope.launch {
-                        progress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = PressDownSpec
-                        )
-                    }
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                            val pointer = event.changes.firstOrNull { it.id == down.id }
-                            if (pointer == null || !pointer.pressed) {
-                                break
-                            }
-                            val dx = pointer.position.x - downPos.x
-                            val dy = pointer.position.y - downPos.y
-                            if (dx * dx + dy * dy > maxSlopSq) {
-                                break
-                            }
-                        }
-                    } finally {
-                        activeAnim?.cancel()
-                        activeAnim = animScope.launch {
-                            progress.animateTo(
-                                targetValue = 0f,
-                                animationSpec = ReleaseSpringSpec
-                            )
-                        }
-                    }
-                }
+private class Press3DNode(
+    private var style: Press3DStyle,
+    private var enabled: Boolean,
+    private var shadowShape: Shape?,
+    private var restingElevation: Dp,
+    private var pressedElevation: Dp
+) : Modifier.Node(),
+    PointerInputModifierNode,
+    LayoutModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var progress: Float = 0f
+    private var tiltDirection: Float = -0.8f
+    private var activePointerId: PointerId? = null
+    private var downPosition: Offset = Offset.Zero
+    private var animatable: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+
+    fun updateParams(
+        style: Press3DStyle,
+        enabled: Boolean,
+        shadowShape: Shape?,
+        restingElevation: Dp,
+        pressedElevation: Dp
+    ) {
+        val wasEnabled = this.enabled
+        this.style = style
+        this.enabled = enabled
+        this.shadowShape = shadowShape
+        this.restingElevation = restingElevation
+        this.pressedElevation = pressedElevation
+        if (wasEnabled && !enabled) {
+            activePointerId = null
+            if (progress > 0f) {
+                animateProgress(target = 0f, tier = MotionPerformanceTier.LOW)
             }
         }
-        .graphicsLayer {
-            val p = progress.value
-            if (p <= 0.001f) {
-                scaleX = 1f
-                scaleY = 1f
-                translationY = 0f
-                if (shadowShape != null) {
-                    shape = shadowShape
-                    clip = false
-                    shadowElevation = restingElevation.toPx().coerceAtLeast(0f)
-                    ambientShadowColor = ambientColor
-                    spotShadowColor = spotColor
-                }
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        activePointerId = null
+        progress = 0f
+        animatable = null
+    }
+
+    override fun onCancelPointerInput() {
+        if (activePointerId != null || progress > 0f) {
+            activePointerId = null
+            val tier = if (isAttached) currentValueOf(LocalMotionTier) else MotionPerformanceTier.LOW
+            animateProgress(target = 0f, tier = tier)
+        }
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (pass != PointerEventPass.Initial || !enabled || !isAttached) return
+        val reduced = currentValueOf(LocalReducedMotion)
+        val tier = currentValueOf(LocalMotionTier)
+        if (reduced || tier == MotionPerformanceTier.REDUCED) {
+            if (progress != 0f) {
+                progress = 0f
+                invalidatePlacement()
+            }
+            activePointerId = null
+            return
+        }
+
+        val currentId = activePointerId
+        if (currentId == null) {
+            val down = pointerEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: return
+            activePointerId = down.id
+            downPosition = down.position
+            tiltDirection = if (bounds.height > 0) {
+                val normalizedY = ((down.position.y / bounds.height.toFloat()) - 0.5f).coerceIn(-0.5f, 0.5f)
+                // Upper touches tilt forward (+), lower/center touches press inward (-).
+                if (kotlin.math.abs(normalizedY) < 0.14f) -0.75f else (-normalizedY * 2f).coerceIn(-1f, 1f)
             } else {
-                val scale = 1f - (1f - style.pressedScale) * p
-                scaleX = scale
-                scaleY = scale
-                translationY = style.pressedTranslationYDp.dp.toPx() * p
-                if (shadowShape != null) {
-                    shape = shadowShape
-                    clip = false
-                    val restPx = restingElevation.toPx()
-                    val pressPx = pressedElevation.toPx()
-                    shadowElevation = (restPx + (pressPx - restPx) * p).coerceAtLeast(0f)
-                    ambientShadowColor = ambientColor
-                    spotShadowColor = spotColor
+                -0.75f
+            }
+            animateProgress(target = 1f, tier = tier)
+        } else {
+            val pointer = pointerEvent.changes.firstOrNull { it.id == currentId }
+            if (pointer == null || !pointer.pressed) {
+                activePointerId = null
+                animateProgress(target = 0f, tier = tier)
+                return
+            }
+            val slop = currentValueOf(LocalViewConfiguration).touchSlop
+            val dx = pointer.position.x - downPosition.x
+            val dy = pointer.position.y - downPosition.y
+            if (dx * dx + dy * dy > slop * slop) {
+                activePointerId = null
+                animateProgress(target = 0f, tier = tier)
+            }
+        }
+    }
+
+    private fun animateProgress(target: Float, tier: MotionPerformanceTier) {
+        if (!isAttached) return
+        if (tier == MotionPerformanceTier.REDUCED) {
+            animJob?.cancel()
+            progress = 0f
+            invalidatePlacement()
+            return
+        }
+        val anim = animatable ?: Animatable(progress).also { animatable = it }
+        animJob?.cancel()
+        val spec = when {
+            target > 0.5f -> when (tier) {
+                MotionPerformanceTier.LOW -> PressDownLowSpec
+                else -> PressDownHighSpec
+            }
+            tier == MotionPerformanceTier.LOW -> ReleaseLowSpec
+            tier == MotionPerformanceTier.MID -> ReleaseSpringMidSpec
+            else -> ReleaseSpringHighSpec
+        }
+        animJob = coroutineScope.launch {
+            if (kotlin.math.abs(anim.value - progress) > 0.001f) {
+                anim.snapTo(progress)
+            }
+            anim.animateTo(targetValue = target, animationSpec = spec) {
+                progress = value
+                invalidatePlacement()
+            }
+            progress = anim.value
+            if (target == 0f && kotlin.math.abs(progress) < 0.001f) {
+                progress = 0f
+            }
+            invalidatePlacement()
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val p = progress
+        val tier = currentValueOf(LocalMotionTier)
+        val hasRestingShadow = shadowShape != null && restingElevation > 0.dp && tier == MotionPerformanceTier.HIGH
+        if (p <= 0.0005f && !hasRestingShadow) {
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        }
+
+        val theme = if (shadowShape != null && tier == MotionPerformanceTier.HIGH) {
+            currentValueOf(LocalThemeColors)
+        } else {
+            null
+        }
+
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                if (p <= 0.0005f) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    rotationX = 0f
+                    translationY = 0f
+                    if (shadowShape != null && theme != null) {
+                        shape = shadowShape!!
+                        clip = false
+                        shadowElevation = restingElevation.toPx().coerceAtLeast(0f)
+                        ambientShadowColor = themeMotionShadowColor(theme)
+                        spotShadowColor = themeMotionSpotColor(theme)
+                    }
+                } else {
+                    val scaleDepthFactor = if (tier == MotionPerformanceTier.LOW) 0.55f else 1f
+                    val scale = 1f - (1f - style.pressedScale) * scaleDepthFactor * p
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = if (tier == MotionPerformanceTier.LOW) {
+                        0f
+                    } else {
+                        style.pressedTranslationYDp.dp.toPx() * p
+                    }
+                    when (tier) {
+                        MotionPerformanceTier.HIGH -> {
+                            cameraDistance = 14f * density
+                            rotationX = style.pressedRotationX * tiltDirection * p
+                        }
+                        MotionPerformanceTier.MID -> {
+                            cameraDistance = 14f * density
+                            rotationX = style.pressedRotationX * 0.55f * tiltDirection * p
+                        }
+                        MotionPerformanceTier.LOW, MotionPerformanceTier.REDUCED -> {
+                            rotationX = 0f
+                        }
+                    }
+                    if (shadowShape != null && theme != null && tier == MotionPerformanceTier.HIGH) {
+                        shape = shadowShape!!
+                        clip = false
+                        val restPx = restingElevation.toPx()
+                        val pressPx = pressedElevation.toPx()
+                        shadowElevation = (restPx + (pressPx - restPx) * p).coerceAtLeast(0f)
+                        ambientShadowColor = themeMotionShadowColor(theme)
+                        spotShadowColor = themeMotionSpotColor(theme)
+                    }
                 }
             }
         }
+    }
 }
 
 /**
- * One-shot fast GPU scale and fade entry animation for popup dialogs, sheets, and panels.
- * Runs exclusively on the GPU [graphicsLayer] and reaches exact resting identity after ~115ms.
- * Respects [LocalReducedMotion] by becoming a no-op when disabled.
+ * One-shot fast GPU 3D scale, tilt, elevation, and fade entry animation for popup dialogs,
+ * menus, and floating panels (~115–180ms adaptive). Runs exclusively on [graphicsLayer].
+ * Respects [LocalReducedMotion] and [LocalMotionTier].
  */
 @Composable
 fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
-    if (LocalReducedMotion.current) {
+    val tier = LocalMotionTier.current
+    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
         return this
     }
 
+    val durationMs = when (tier) {
+        MotionPerformanceTier.HIGH -> 180
+        MotionPerformanceTier.MID -> 155
+        MotionPerformanceTier.LOW -> 115
+        MotionPerformanceTier.REDUCED -> 0
+    }
     val progress = remember(key) { Animatable(0f) }
 
-    LaunchedEffect(key) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing)
-        )
+    LaunchedEffect(key, durationMs) {
+        if (durationMs <= 0) {
+            progress.snapTo(1f)
+        } else {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+            )
+        }
     }
 
     return this.graphicsLayer {
         val p = progress.value
+        if (p >= 0.999f) {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            rotationX = 0f
+            translationY = 0f
+            return@graphicsLayer
+        }
         val inv = 1f - p
         alpha = p
-        val scale = 0.965f + 0.035f * p
-        scaleX = scale
-        scaleY = scale
-        translationY = inv * 6.dp.toPx()
+        when (tier) {
+            MotionPerformanceTier.HIGH -> {
+                val scale = 0.94f + 0.06f * p
+                scaleX = scale
+                scaleY = scale
+                cameraDistance = 15f * density
+                rotationX = 5.5f * inv
+                translationY = inv * 10.dp.toPx()
+            }
+            MotionPerformanceTier.MID -> {
+                val scale = 0.955f + 0.045f * p
+                scaleX = scale
+                scaleY = scale
+                cameraDistance = 14f * density
+                rotationX = 3.2f * inv
+                translationY = inv * 7.dp.toPx()
+            }
+            MotionPerformanceTier.LOW -> {
+                val scale = 0.972f + 0.028f * p
+                scaleX = scale
+                scaleY = scale
+                rotationX = 0f
+                translationY = inv * 4.dp.toPx()
+            }
+            MotionPerformanceTier.REDUCED -> Unit
+        }
+    }
+}
+
+/**
+ * Lightweight one-shot 3D perspective slide + depth transition for switching tabs, folders,
+ * and full-screen routes (~140–210ms adaptive). Reaches exact resting identity cleanly.
+ */
+@Composable
+fun Modifier.screen3DEnter(
+    key: Any = Unit,
+    direction: Int = 1
+): Modifier {
+    val tier = LocalMotionTier.current
+    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
+        return this
+    }
+
+    val durationMs = when (tier) {
+        MotionPerformanceTier.HIGH -> 210
+        MotionPerformanceTier.MID -> 180
+        MotionPerformanceTier.LOW -> 135
+        MotionPerformanceTier.REDUCED -> 0
+    }
+    val progress = remember(key) { Animatable(0f) }
+
+    LaunchedEffect(key, durationMs) {
+        if (durationMs <= 0) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+            )
+        }
+    }
+
+    val dir = if (direction >= 0) 1f else -1f
+
+    return this.graphicsLayer {
+        val p = progress.value
+        if (p >= 0.999f) {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            rotationY = 0f
+            translationX = 0f
+            return@graphicsLayer
+        }
+        val inv = 1f - p
+        alpha = (0.2f + 0.8f * p).coerceIn(0f, 1f)
+        when (tier) {
+            MotionPerformanceTier.HIGH -> {
+                val scale = 0.968f + 0.032f * p
+                scaleX = scale
+                scaleY = scale
+                cameraDistance = 18f * density
+                rotationY = -dir * 4.5f * inv
+                translationX = dir * inv * 24.dp.toPx()
+            }
+            MotionPerformanceTier.MID -> {
+                val scale = 0.98f + 0.02f * p
+                scaleX = scale
+                scaleY = scale
+                cameraDistance = 18f * density
+                rotationY = -dir * 2.2f * inv
+                translationX = dir * inv * 16.dp.toPx()
+            }
+            MotionPerformanceTier.LOW -> {
+                scaleX = 1f
+                scaleY = 1f
+                rotationY = 0f
+                translationX = dir * inv * 10.dp.toPx()
+            }
+            MotionPerformanceTier.REDUCED -> Unit
+        }
     }
 }

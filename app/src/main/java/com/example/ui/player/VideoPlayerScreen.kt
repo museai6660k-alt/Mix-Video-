@@ -2566,6 +2566,7 @@ fun VideoPlayerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .height(48.dp)
                             ) {
                                 Icon(
@@ -2595,6 +2596,7 @@ fun VideoPlayerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .height(48.dp)
                             ) {
                                 Icon(
@@ -2620,6 +2622,7 @@ fun VideoPlayerScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = endOverlayCardModifier
+                            .panel3DEnter()
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color(0xFF141416))
                             .border(1.dp, Color(0xFF28282C), RoundedCornerShape(20.dp))
@@ -2664,6 +2667,7 @@ fun VideoPlayerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .height(48.dp)
                             ) {
                                 Icon(
@@ -2696,6 +2700,7 @@ fun VideoPlayerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .height(48.dp)
                             ) {
                                 Icon(
@@ -2780,6 +2785,7 @@ fun VideoPlayerScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .height(48.dp)
                         ) {
                             Text(strings.switchToFfmpegSoftware, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -2803,6 +2809,7 @@ fun VideoPlayerScreen(
                             border = BorderStroke(1.dp, MixBlue),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .height(48.dp)
                         ) {
                             Text(strings.playVideoWithoutAudio, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -2822,6 +2829,7 @@ fun VideoPlayerScreen(
                             border = BorderStroke(1.dp, Color(0xFF333842)),
                             modifier = Modifier
                                 .weight(1f)
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .height(48.dp)
                         ) {
                             Text(strings.back, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -2833,6 +2841,7 @@ fun VideoPlayerScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .height(48.dp)
                             ) {
                                 Text(strings.nextVideo, fontWeight = FontWeight.Bold)

@@ -114,6 +114,7 @@ fun SubtitleSettingsPanel(
                     checked = subtitlesEnabled,
                     onCheckedChange = onToggleSubtitles,
                     modifier = Modifier
+                        .press3D(style = Press3DStyle.ICON)
                         .testTag("subtitle_enable_switch"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
@@ -135,6 +136,7 @@ fun SubtitleSettingsPanel(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .press3D(style = Press3DStyle.BUTTON)
                     .heightIn(min = 48.dp)
                     .testTag("subtitle_load_file_button")
             ) {
@@ -185,6 +187,7 @@ fun SubtitleSettingsPanel(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .press3D(style = Press3DStyle.CARD)
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isSelected) Color(0x330099FF) else PlayerPanelCardBackground)
@@ -300,6 +303,7 @@ fun SubtitleSettingsPanel(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .clip(CircleShape)
                                 .clickable { onColorChange(hex) }
                                 .testTag("subtitle_color_swatch_$idx"),
@@ -409,6 +413,7 @@ fun SubtitleSettingsPanel(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0x33FFFFFF))

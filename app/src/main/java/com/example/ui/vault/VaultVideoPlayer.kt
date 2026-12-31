@@ -1492,6 +1492,7 @@ internal fun VaultVideoPlayerDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 48.dp)
                             ) {
                                 Text(strings.switchToFfmpegSoftware, textAlign = TextAlign.Center)
@@ -1508,6 +1509,7 @@ internal fun VaultVideoPlayerDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 48.dp)
                             ) {
                                 Text(strings.playVideoWithoutAudio, color = Color.White, textAlign = TextAlign.Center)
@@ -1518,6 +1520,7 @@ internal fun VaultVideoPlayerDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .heightIn(min = 48.dp)
                         ) {
                             Text(strings.close, color = Color.White, textAlign = TextAlign.Center)

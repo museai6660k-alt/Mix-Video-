@@ -129,7 +129,9 @@ import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
+import com.example.ui.theme.screen3DEnter
 import com.example.util.MediaShareHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -486,6 +488,7 @@ fun HomeScreen(
                     expanded = isSortMenuOpen,
                     onDismissRequest = { isSortMenuOpen = false },
                     modifier = Modifier
+                        .panel3DEnter(key = isSortMenuOpen)
                         .background(theme.dialogBackground)
                         .border(1.dp, theme.border, RoundedCornerShape(16.dp))
                 ) {
@@ -503,7 +506,8 @@ fun HomeScreen(
                             onClick = {
                                 viewModel.setSortOption(option)
                                 isSortMenuOpen = false
-                            }
+                            },
+                            modifier = Modifier.press3D(style = Press3DStyle.MENU_ITEM)
                         )
                     }
                 }
@@ -535,13 +539,18 @@ fun HomeScreen(
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                    IconButton(
+                                        onClick = { viewModel.setSearchQuery("") },
+                                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
+                                    ) {
                                         Icon(Icons.Filled.Clear, contentDescription = strings.clear, tint = theme.textMuted)
                                     }
                                 }
                                 IconButton(
                                     onClick = launchVoiceSearch,
-                                    modifier = Modifier.testTag("video_voice_search_button")
+                                    modifier = Modifier
+                                        .press3D(style = Press3DStyle.ICON)
+                                        .testTag("video_voice_search_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
@@ -604,7 +613,8 @@ fun HomeScreen(
                             borderWidth = 1.dp,
                             selectedBorderWidth = 1.dp
                         ),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
                     )
                 }
             }
@@ -628,6 +638,29 @@ fun HomeScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag("home_pull_to_refresh")
+            ) {
+            var prevFolderPath by remember { mutableStateOf(selectedFolder?.path) }
+            var folderTransitionNonce by remember { mutableStateOf(0) }
+            var folderDirection by remember { mutableStateOf(1) }
+            val currentFolderPath = selectedFolder?.path
+            if (currentFolderPath != prevFolderPath) {
+                folderDirection = if (currentFolderPath != null) 1 else -1
+                folderTransitionNonce++
+                prevFolderPath = currentFolderPath
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (folderTransitionNonce > 0) {
+                            Modifier.screen3DEnter(
+                                key = (currentFolderPath ?: "root") to folderTransitionNonce,
+                                direction = folderDirection
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
             if (isLoading && rawVideos.isEmpty()) {
                 Box(
@@ -965,6 +998,7 @@ fun HomeScreen(
                 }
             }
             }
+            }
         }
 
         if (isSelectionMode) {
@@ -1086,12 +1120,16 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { bulkLockSummaryMessage = null }) {
+                TextButton(
+                    onClick = { bulkLockSummaryMessage = null },
+                    modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
+                ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
             },
             containerColor = theme.dialogBackground,
-            shape = RoundedCornerShape(if (theme.isPremiumLight) 24.dp else 18.dp)
+            shape = RoundedCornerShape(if (theme.isPremiumLight) 24.dp else 18.dp),
+            modifier = Modifier.panel3DEnter()
         )
     }
 
@@ -1287,6 +1325,7 @@ private fun FolderTopBar(
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .press3D(style = Press3DStyle.ICON)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = false, radius = 21.dp),
@@ -1386,6 +1425,7 @@ fun FolderCard(
         Column(
             modifier = modifier
                 .fillMaxWidth()
+                .press3D(style = Press3DStyle.CARD)
                 .clickable(onClick = onClick)
         ) {
             Box(
@@ -1474,6 +1514,7 @@ fun FolderCard(
         Row(
             modifier = modifier
                 .fillMaxWidth()
+                .press3D(style = Press3DStyle.CARD)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1575,6 +1616,7 @@ fun GlassActionButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .press3D(style = Press3DStyle.ICON)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 21.dp),
@@ -1662,6 +1704,7 @@ private fun RecentlyPlayedSection(
                 Column(
                     modifier = Modifier
                         .width(152.dp)
+                        .press3D(style = Press3DStyle.CARD)
                         .clickable {
                             val targetPlaylist = if (currentFolderVideos != null && currentFolderVideos.isNotEmpty()) {
                                 currentFolderVideos
@@ -1779,6 +1822,7 @@ private fun EmptyVideoState(
                 modifier = Modifier
                     .fillMaxWidth(0.85f)
                     .height(48.dp)
+                    .press3D(style = Press3DStyle.BUTTON)
                     .testTag("scan_storage_button")
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))

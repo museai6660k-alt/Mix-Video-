@@ -282,6 +282,7 @@ private fun DeleteConfirmationContent(
             modifier = Modifier
                 .weight(1f)
                 .height(48.dp)
+                .press3D(style = Press3DStyle.BUTTON)
                 .testTag("cancel_delete_button")
         ) {
             Text(
@@ -302,6 +303,7 @@ private fun DeleteConfirmationContent(
             modifier = Modifier
                 .weight(1f)
                 .height(48.dp)
+                .press3D(style = Press3DStyle.BUTTON)
                 .testTag("confirm_delete_button")
         ) {
             Text(

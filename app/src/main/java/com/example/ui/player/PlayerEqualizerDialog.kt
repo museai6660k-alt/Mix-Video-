@@ -274,6 +274,7 @@ fun PlayerEqualizerDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(48.dp)
+                            .press3D(style = Press3DStyle.ICON)
                             .testTag("equalizer_close_button")
                     ) {
                         Icon(
@@ -389,6 +390,7 @@ fun PlayerEqualizerDialog(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .heightIn(min = 48.dp)
                             .testTag(
                                 if (selectedTab == EqualizerTab.VIDEO) "equalizer_reset_video_button"
@@ -430,6 +432,7 @@ fun PlayerEqualizerDialog(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .heightIn(min = 48.dp)
                             .testTag("equalizer_save_preset_button")
                     ) {
@@ -459,6 +462,7 @@ fun PlayerEqualizerDialog(
                         ),
                         contentPadding = PaddingValues(horizontal = if (isLandscape) 12.dp else 14.dp, vertical = 8.dp),
                         modifier = Modifier
+                            .press3D(style = Press3DStyle.BUTTON)
                             .heightIn(min = 48.dp)
                             .testTag("equalizer_done_button")
                     ) {
@@ -493,6 +497,7 @@ fun PlayerEqualizerDialog(
                         .padding(horizontal = 24.dp)
                         .widthIn(min = 260.dp, max = 380.dp)
                         .fillMaxWidth()
+                        .panel3DEnter()
                         .pointerInput(Unit) {
                             detectTapGestures { }
                         }
@@ -544,7 +549,9 @@ fun PlayerEqualizerDialog(
                         ) {
                             TextButton(
                                 onClick = { showSaveDialog = false },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .press3D(style = Press3DStyle.BUTTON)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text(
                                     text = stringResource(R.string.equalizer_cancel),
@@ -586,6 +593,7 @@ fun PlayerEqualizerDialog(
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
+                                    .press3D(style = Press3DStyle.BUTTON)
                                     .heightIn(min = 48.dp)
                                     .testTag("equalizer_confirm_save_preset_button")
                             ) {
@@ -625,6 +633,7 @@ private fun EqualizerTabButton(
 
     Row(
         modifier = modifier
+            .press3D(style = Press3DStyle.BUTTON)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
@@ -1002,6 +1011,7 @@ private fun EqualizerPresetChip(
         color = if (selected) accentBlue else subtleSurface,
         border = BorderStroke(1.dp, if (selected) accentBlue else borderColor),
         modifier = Modifier
+            .press3D(style = Press3DStyle.BUTTON)
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
@@ -1027,6 +1037,7 @@ private fun EqualizerPresetChip(
                     onClick = onDelete,
                     modifier = Modifier
                         .size(48.dp)
+                        .press3D(style = Press3DStyle.ICON)
                         .testTag("${testTag}_delete")
                 ) {
                     Icon(

@@ -249,7 +249,8 @@ fun VideoTrimmerDialog(
                     }
 
                     IconButton(
-                        onClick = onDismiss
+                        onClick = onDismiss,
+                        modifier = Modifier.press3D(style = Press3DStyle.ICON)
                     ) {
                         Icon(
                             Icons.Filled.Close,
@@ -342,6 +343,7 @@ fun VideoTrimmerDialog(
                         border = BorderStroke(1.dp, PlayerPanelCardBorder),
                         modifier = Modifier
                             .weight(1f)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .height(48.dp)
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = MixBlue)
@@ -362,6 +364,7 @@ fun VideoTrimmerDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .height(48.dp)
                     ) {
                         Icon(Icons.Filled.ContentCut, contentDescription = null, modifier = Modifier.size(17.dp))

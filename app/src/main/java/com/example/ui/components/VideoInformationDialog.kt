@@ -333,6 +333,7 @@ private fun VideoInformationContent(
         if (details.streams.isNotEmpty()) {
             Row(
                 modifier = Modifier
+                    .press3D(style = Press3DStyle.BUTTON)
                     .testTag("video_info_more_toggle")
                     .clickable { onToggleMore() }
                     .padding(vertical = 4.dp),
@@ -400,7 +401,9 @@ private fun VideoInformationContent(
         ) {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("video_info_close_button")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.BUTTON)
+                    .testTag("video_info_close_button")
             ) {
                 Text(
                     text = strings.closeCaps,

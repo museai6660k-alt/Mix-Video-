@@ -214,8 +214,8 @@ class NavEdgeToEdgeAndAudioProgressTest {
         // Advance through initial frames inside splash window
         composeTestRule.mainClock.advanceTimeByFrame()
         composeTestRule.onNodeWithTag("splash_screen").assertIsDisplayed()
-        // Advance past the 4000ms splash animation duration
-        composeTestRule.mainClock.advanceTimeBy(4100L)
+        // Advance past the 1800ms splash animation duration
+        composeTestRule.mainClock.advanceTimeBy(1900L)
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
 

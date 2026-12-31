@@ -103,7 +103,11 @@ import com.example.R
 import com.example.data.model.VideoItem
 import com.example.data.model.formatDuration
 import com.example.ui.language.LocalAppStrings
+import com.example.ui.theme.LocalMotionTier
 import com.example.ui.theme.MixBlue
+import com.example.ui.theme.MotionPerformanceTier
+import com.example.ui.theme.Press3DStyle
+import com.example.ui.theme.press3D
 import kotlin.math.roundToInt
 
 @Stable
@@ -168,11 +172,19 @@ fun PlayerControlsOverlay(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val motionTier = LocalMotionTier.current
     val scrubState = remember { PlayerSeekScrubState() }
 
     val controlsAlphaState = animateFloatAsState(
         targetValue = if (controlsVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = if (controlsVisible) 140 else 115),
+        animationSpec = tween(
+            durationMillis = when (motionTier) {
+                MotionPerformanceTier.HIGH -> if (controlsVisible) 140 else 115
+                MotionPerformanceTier.MID -> if (controlsVisible) 125 else 100
+                MotionPerformanceTier.LOW -> if (controlsVisible) 95 else 80
+                MotionPerformanceTier.REDUCED -> 1
+            }
+        ),
         label = "playerControlsAlpha"
     )
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
@@ -237,7 +249,13 @@ fun PlayerControlsOverlay(
                 }
             }
             .graphicsLayer {
-                alpha = if (isLocked) controlsAlphaState.value else 0f
+                val a = if (isLocked) controlsAlphaState.value else 0f
+                alpha = a
+                if (motionTier == MotionPerformanceTier.HIGH || motionTier == MotionPerformanceTier.MID) {
+                    val s = 0.975f + 0.025f * a
+                    scaleX = s
+                    scaleY = s
+                }
             }
 
         val unlockedOverlayModifier = Modifier
@@ -253,7 +271,13 @@ fun PlayerControlsOverlay(
                 }
             }
             .graphicsLayer {
-                alpha = if (!isLocked) controlsAlphaState.value else 0f
+                val a = if (!isLocked) controlsAlphaState.value else 0f
+                alpha = a
+                if (motionTier == MotionPerformanceTier.HIGH || motionTier == MotionPerformanceTier.MID) {
+                    val s = 0.985f + 0.015f * a
+                    scaleX = s
+                    scaleY = s
+                }
             }
 
         // Locked Mode: Kept mounted with zero teardown/rebuild when toggling Lock/Unlock
@@ -266,6 +290,7 @@ fun PlayerControlsOverlay(
                 onClick = onToggleLock,
                 modifier = Modifier
                     .size(48.dp)
+                    .press3D(style = Press3DStyle.ICON)
                     .testTag("player_unlock_button")
             ) {
                 Icon(
@@ -308,6 +333,7 @@ fun PlayerControlsOverlay(
                             onClick = onBack,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_back_button")
                         ) {
                             Icon(
@@ -372,6 +398,7 @@ fun PlayerControlsOverlay(
                             onClick = onOpenPlaylist,
                             modifier = Modifier
                                 .size(iconBtnSize)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_playlist_button")
                         ) {
                             Icon(
@@ -387,6 +414,7 @@ fun PlayerControlsOverlay(
                                 onClick = onOpenTrimmer,
                                 modifier = Modifier
                                     .size(iconBtnSize)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_trim_button")
                             ) {
                                 Icon(
@@ -403,6 +431,7 @@ fun PlayerControlsOverlay(
                                 onClick = onEnterPiP,
                                 modifier = Modifier
                                     .size(iconBtnSize)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_pip_button")
                             ) {
                                 Icon(
@@ -418,6 +447,7 @@ fun PlayerControlsOverlay(
                             onClick = onOpenMoreOptions,
                             modifier = Modifier
                                 .size(iconBtnSize)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_more_button")
                         ) {
                             Icon(
@@ -444,6 +474,7 @@ fun PlayerControlsOverlay(
                             onClick = onToggleLock,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_lock_button")
                         ) {
                             Icon(
@@ -459,6 +490,7 @@ fun PlayerControlsOverlay(
                             onClick = onToggleBackgroundPlay,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_background_play_button")
                         ) {
                             Icon(
@@ -481,6 +513,7 @@ fun PlayerControlsOverlay(
                             enabled = hasPrevious,
                             modifier = Modifier
                                 .size(56.dp)
+                                .press3D(style = Press3DStyle.ICON, enabled = hasPrevious)
                                 .testTag("player_previous_button")
                         ) {
                             Icon(
@@ -496,6 +529,7 @@ fun PlayerControlsOverlay(
                             onClick = onPlayPause,
                             modifier = Modifier
                                 .size(64.dp)
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .testTag("player_play_pause_button")
                         ) {
                             if (isBuffering) {
@@ -520,6 +554,7 @@ fun PlayerControlsOverlay(
                             enabled = hasNext,
                             modifier = Modifier
                                 .size(56.dp)
+                                .press3D(style = Press3DStyle.ICON, enabled = hasNext)
                                 .testTag("player_next_button")
                         ) {
                             Icon(
@@ -544,6 +579,7 @@ fun PlayerControlsOverlay(
                             onClick = onToggleLock,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_lock_button")
                         ) {
                             Icon(
@@ -559,6 +595,7 @@ fun PlayerControlsOverlay(
                             onClick = onToggleBackgroundPlay,
                             modifier = Modifier
                                 .size(48.dp)
+                                .press3D(style = Press3DStyle.ICON)
                                 .testTag("player_background_play_button")
                         ) {
                             Icon(
@@ -582,6 +619,7 @@ fun PlayerControlsOverlay(
                             enabled = hasPrevious,
                             modifier = Modifier
                                 .size(52.dp)
+                                .press3D(style = Press3DStyle.ICON, enabled = hasPrevious)
                                 .testTag("player_previous_button")
                         ) {
                             Icon(
@@ -597,6 +635,7 @@ fun PlayerControlsOverlay(
                             onClick = onPlayPause,
                             modifier = Modifier
                                 .size(58.dp)
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .testTag("player_play_pause_button")
                         ) {
                             if (isBuffering) {
@@ -621,6 +660,7 @@ fun PlayerControlsOverlay(
                             enabled = hasNext,
                             modifier = Modifier
                                 .size(52.dp)
+                                .press3D(style = Press3DStyle.ICON, enabled = hasNext)
                                 .testTag("player_next_button")
                         ) {
                             Icon(
@@ -649,6 +689,7 @@ fun PlayerControlsOverlay(
                                 enabled = !isCapturingScreenshot,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON, enabled = !isCapturingScreenshot)
                                     .testTag("player_screenshot_button")
                             ) {
                                 if (isCapturingScreenshot) {
@@ -673,6 +714,7 @@ fun PlayerControlsOverlay(
                                 onClick = onOpenEqualizer,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_equalizer_button")
                             ) {
                                 Icon(
@@ -747,6 +789,7 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleMute,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_mute_button")
                             ) {
                                 Icon(
@@ -762,6 +805,7 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleABRepeat,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_ab_repeat_button")
                             ) {
                                 ABRepeatIcon(
@@ -774,6 +818,7 @@ fun PlayerControlsOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_speed_button")
                                     .clip(CircleShape)
                                     .clickable(onClick = onOpenSpeedSelector),
@@ -794,6 +839,7 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleOrientation,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_rotation_button")
                             ) {
                                 Icon(
@@ -809,6 +855,7 @@ fun PlayerControlsOverlay(
                                 onClick = onToggleFullscreen,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .press3D(style = Press3DStyle.ICON)
                                     .testTag("player_fullscreen_button")
                             ) {
                                 Icon(

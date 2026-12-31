@@ -48,8 +48,10 @@ import com.example.data.preferences.AppFontSizeOption
 import com.example.data.preferences.AppFontWeightOption
 import com.example.data.preferences.FontPreferences
 import com.example.ui.theme.LocalThemeColors
+import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.fontFamilyForWeight
 import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
 
 private val DialogCardShape = RoundedCornerShape(22.dp)
 private val OptionCardShape = RoundedCornerShape(14.dp)
@@ -164,6 +166,7 @@ fun FontStyleWeightDialog(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
+                                        .press3D(style = Press3DStyle.BUTTON)
                                         .clip(OptionCardShape)
                                         .background(if (isSelected) theme.primary else theme.surface)
                                         .border(
@@ -235,6 +238,7 @@ fun FontStyleWeightDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(70.dp)
+                                .press3D(style = Press3DStyle.BUTTON)
                                 .clip(OptionCardShape)
                                 .background(if (isSelected) theme.primary else theme.surface)
                                 .border(
@@ -293,6 +297,7 @@ fun FontStyleWeightDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .testTag("font_reset_button")
                     ) {
                         Icon(
@@ -321,6 +326,7 @@ fun FontStyleWeightDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .testTag("font_cancel_button")
                     ) {
                         Text(
@@ -345,6 +351,7 @@ fun FontStyleWeightDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .press3D(style = Press3DStyle.BUTTON)
                             .testTag("font_apply_button")
                     ) {
                         Text(

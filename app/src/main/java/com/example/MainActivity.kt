@@ -199,6 +199,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pendingComposeMountRunnable?.let { rootFrame?.removeCallbacks(it) }
         pendingComposeMountRunnable = null
+        splashOverlay?.cancelWithoutCallback()
+        if (!isChangingConfigurations) {
+            com.example.data.repository.AutoMediaScanner.stop()
+        }
         super.onDestroy()
     }
 

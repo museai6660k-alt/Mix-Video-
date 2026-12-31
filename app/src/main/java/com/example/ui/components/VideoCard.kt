@@ -64,10 +64,13 @@ import com.example.security.VaultImportResult
 import com.example.util.MediaShareHelper
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
+import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusFavorite
 import com.example.ui.theme.StatusHdr
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.panel3DEnter
+import com.example.ui.theme.press3D
 import kotlinx.coroutines.launch
 
 private val VideoThumbShape = RoundedCornerShape(12.dp)
@@ -156,6 +159,7 @@ fun VideoGridCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .press3D(style = Press3DStyle.CARD)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) theme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .border(
@@ -329,6 +333,7 @@ fun VideoListCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .press3D(style = Press3DStyle.CARD)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) theme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .border(
@@ -575,7 +580,9 @@ private fun VideoOverflowMenu(
         // Unsized IconButton preserves full 48dp accessible touch target
         IconButton(
             onClick = { showMenu = true },
-            modifier = Modifier.testTag("video_menu_button_${video.id}")
+            modifier = Modifier
+                .press3D(style = Press3DStyle.ICON)
+                .testTag("video_menu_button_${video.id}")
         ) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
@@ -589,6 +596,7 @@ private fun VideoOverflowMenu(
             expanded = showMenu,
             onDismissRequest = { showMenu = false },
             modifier = Modifier
+                .panel3DEnter(key = showMenu)
                 .background(theme.dialogBackground)
                 .border(1.dp, theme.border, RoundedCornerShape(16.dp))
                 .testTag("video_overflow_menu")
@@ -615,7 +623,9 @@ private fun VideoOverflowMenu(
                     showMenu = false
                     onToggleFavorite()
                 },
-                modifier = Modifier.testTag("video_menu_favorite")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.MENU_ITEM)
+                    .testTag("video_menu_favorite")
             )
 
             DropdownMenuItem(
@@ -640,7 +650,9 @@ private fun VideoOverflowMenu(
                     showMenu = false
                     lockAction()
                 },
-                modifier = Modifier.testTag("video_menu_vault")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.MENU_ITEM)
+                    .testTag("video_menu_vault")
             )
 
             DropdownMenuItem(
@@ -665,7 +677,9 @@ private fun VideoOverflowMenu(
                     showMenu = false
                     onShowInfo()
                 },
-                modifier = Modifier.testTag("video_menu_info")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.MENU_ITEM)
+                    .testTag("video_menu_info")
             )
 
             DropdownMenuItem(
@@ -690,7 +704,9 @@ private fun VideoOverflowMenu(
                     showMenu = false
                     MediaShareHelper.shareVideo(context, video, strings)
                 },
-                modifier = Modifier.testTag("video_menu_share")
+                modifier = Modifier
+                    .press3D(style = Press3DStyle.MENU_ITEM)
+                    .testTag("video_menu_share")
             )
 
             if (onRename != null) {
@@ -716,7 +732,9 @@ private fun VideoOverflowMenu(
                         showMenu = false
                         onRename()
                     },
-                    modifier = Modifier.testTag("video_menu_rename")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("video_menu_rename")
                 )
             }
 
@@ -743,7 +761,9 @@ private fun VideoOverflowMenu(
                         showMenu = false
                         onDelete()
                     },
-                    modifier = Modifier.testTag("video_menu_delete")
+                    modifier = Modifier
+                        .press3D(style = Press3DStyle.MENU_ITEM)
+                        .testTag("video_menu_delete")
                 )
             }
         }
@@ -799,11 +819,15 @@ private fun VideoPrivacyDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.press3D(style = Press3DStyle.BUTTON)
+            ) {
                 Text(strings.gotIt, color = theme.primary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.SemiBold)
             }
         },
         containerColor = theme.dialogBackground,
-        shape = RoundedCornerShape(18.dp)
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.panel3DEnter()
     )
 }
