@@ -2781,7 +2781,6 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                         ) {
                             Text(strings.switchToFfmpegSoftware, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
@@ -2805,7 +2804,6 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                         ) {
                             Text(strings.playVideoWithoutAudio, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         }
@@ -2825,7 +2823,6 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                         ) {
                             Text(strings.back, color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
@@ -2837,7 +2834,6 @@ fun VideoPlayerScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                             ) {
                                 Text(strings.nextVideo, fontWeight = FontWeight.Bold)
                             }

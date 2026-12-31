@@ -339,8 +339,8 @@ class AudioViewModel(application: Application) : AndroidViewModel(application) {
         val updatedList = currentList.map { item ->
             if (item.uri == oldUri) {
                 val updatedPath = if (item.path.isNotBlank()) {
-                    val parent = java.io.File(item.path).parent
-                    if (!parent.isNullOrBlank()) java.io.File(parent, result.newDisplayName).absolutePath else item.path
+                    val parent = item.path.substringBeforeLast('/', "")
+                    if (parent.isNotBlank()) "$parent/${result.newDisplayName}" else item.path
                 } else {
                     item.path
                 }

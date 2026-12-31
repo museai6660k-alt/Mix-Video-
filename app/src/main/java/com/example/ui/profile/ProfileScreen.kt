@@ -151,7 +151,7 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Clean Brand Header preserving Mix Video logo without outer card border
-                item {
+                item(key = "profile_brand_header", contentType = "brand_header") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -197,11 +197,11 @@ fun ProfileScreen(
                 }
 
                 // Playback Section
-                item {
+                item(key = "header_playback", contentType = "section_header") {
                     SectionHeader(strings.playbackAndMedia)
                 }
 
-                item {
+                item(key = "group_playback", contentType = "settings_group") {
                     GlassSettingsGroup {
                         SettingsItem(
                             icon = Icons.Filled.History,
@@ -225,11 +225,11 @@ fun ProfileScreen(
                 }
 
                 // Appearance Section
-                item {
+                item(key = "header_appearance", contentType = "section_header") {
                     SectionHeader(strings.appearanceAndSystem)
                 }
 
-                item {
+                item(key = "group_appearance", contentType = "settings_group") {
                     GlassSettingsGroup {
                         SettingsItem(
                             icon = Icons.Filled.Palette,
@@ -294,9 +294,7 @@ fun ProfileScreen(
                             Switch(
                                 checked = backgroundPlayEnabled,
                                 onCheckedChange = { AppPreferences.setBackgroundAudio(context, it) },
-                                modifier = Modifier
-                                    .press3D(Press3DStyle.ICON)
-                                    .testTag("background_audio_switch"),
+                                modifier = Modifier.testTag("background_audio_switch"),
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = theme.primary,
@@ -310,11 +308,11 @@ fun ProfileScreen(
                 }
 
                 // App Info & Security Section
-                item {
+                item(key = "header_security", contentType = "section_header") {
                     SectionHeader(strings.aboutAndSecurity)
                 }
 
-                item {
+                item(key = "group_security", contentType = "settings_group") {
                     GlassSettingsGroup {
                         SettingsItem(
                             icon = Icons.Filled.Lock,
@@ -337,7 +335,7 @@ fun ProfileScreen(
                     }
                 }
 
-                item {
+                item(key = "profile_bottom_spacer", contentType = "spacer") {
                     Spacer(modifier = Modifier.height(120.dp))
                 }
             }
@@ -492,7 +490,6 @@ private fun SettingsItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .press3D(Press3DStyle.CARD)
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -589,7 +586,6 @@ private fun ThemeSelectionDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.MENU_ITEM)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelect(option) }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -598,7 +594,6 @@ private fun ThemeSelectionDialog(
                         RadioButton(
                             selected = isChecked,
                             onClick = { onSelect(option) },
-                            modifier = Modifier.press3D(Press3DStyle.ICON),
                             colors = RadioButtonDefaults.colors(
                                 selectedColor = theme.primary,
                                 unselectedColor = theme.textMuted
@@ -632,7 +627,6 @@ private fun ThemeSelectionDialog(
                     modifier = Modifier
                         .align(Alignment.End)
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.Medium)
                 }
@@ -688,7 +682,6 @@ fun GlassSingleChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.MENU_ITEM)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelect(option) }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -697,7 +690,6 @@ fun GlassSingleChoiceDialog(
                         RadioButton(
                             selected = isChecked,
                             onClick = { onSelect(option) },
-                            modifier = Modifier.press3D(Press3DStyle.ICON),
                             colors = RadioButtonDefaults.colors(
                                 selectedColor = theme.primary,
                                 unselectedColor = theme.textMuted
@@ -720,7 +712,6 @@ fun GlassSingleChoiceDialog(
                     modifier = Modifier
                         .align(Alignment.End)
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.cancel, color = theme.textSecondary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.Medium)
                 }
@@ -772,10 +763,7 @@ fun GlassHistoryDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     if (history.isNotEmpty()) {
-                        IconButton(
-                            onClick = onClearAll,
-                            modifier = Modifier.press3D(Press3DStyle.ICON)
-                        ) {
+                        IconButton(onClick = onClearAll) {
                             Icon(Icons.Filled.Delete, contentDescription = strings.clearHistory, tint = StatusDanger, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -792,7 +780,11 @@ fun GlassHistoryDialog(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.height(260.dp)) {
-                        items(history) { item ->
+                        items(
+                            items = history,
+                            key = { it.uri },
+                            contentType = { "history_item" }
+                        ) { item ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -825,7 +817,6 @@ fun GlassHistoryDialog(
                     modifier = Modifier
                         .align(Alignment.End)
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.close, color = theme.textSecondary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.Medium)
                 }
@@ -883,7 +874,6 @@ fun GlassPrivacyPolicyDialog(onDismiss: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.understood, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.SemiBold)
                 }
@@ -963,7 +953,6 @@ fun GlassAboutDialog(onDismiss: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.close, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.SemiBold)
                 }

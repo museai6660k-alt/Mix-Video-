@@ -53,9 +53,7 @@ import com.example.security.PinChangeResult
 import com.example.security.PinRecoveryResult
 import com.example.security.PrivateVaultManager
 import com.example.ui.theme.LocalThemeColors
-import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.panel3DEnter
-import com.example.ui.theme.press3D
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -178,10 +176,6 @@ fun VaultSecuritySettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .press3D(
-                            style = Press3DStyle.BUTTON,
-                            enabled = !isBusy && currentPin.isNotEmpty() && newPin.isNotEmpty() && confirmPin.isNotEmpty()
-                        )
                         .testTag("vault_change_pin_submit")
                 ) {
                     if (isBusy) {
@@ -232,9 +226,7 @@ fun VaultSecuritySettingsDialog(
                                 cm?.setPrimaryClip(ClipData.newPlainText("Vault Recovery Code", code))
                                 Toast.makeText(context, "Recovery code copied", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier
-                                .align(Alignment.CenterVertically)
-                                .press3D(Press3DStyle.BUTTON)
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         ) {
                             Text("Copy", color = theme.primary, textAlign = TextAlign.Center)
                         }
@@ -257,9 +249,7 @@ fun VaultSecuritySettingsDialog(
                             statusSuccess = "Save this recovery code offline. It is shown only once."
                         }
                     },
-                    modifier = Modifier
-                        .press3D(style = Press3DStyle.BUTTON, enabled = !isBusy)
-                        .testTag("vault_generate_recovery_code")
+                    modifier = Modifier.testTag("vault_generate_recovery_code")
                 ) {
                     Text(
                         text = if (hasRecoveryCode) "Regenerate Recovery Code" else "Generate Recovery Code",
@@ -277,8 +267,7 @@ fun VaultSecuritySettingsDialog(
 
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     TextButton(
-                        onClick = { if (!isBusy) onDismiss() },
-                        modifier = Modifier.press3D(style = Press3DStyle.BUTTON, enabled = !isBusy)
+                        onClick = { if (!isBusy) onDismiss() }
                     ) {
                         Text("Done", color = theme.primary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     }
@@ -355,8 +344,7 @@ fun VaultPinRecoveryDialog(
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("Vault Recovery Code", nextCode))
                             Toast.makeText(context, "New recovery code copied", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                        }
                     ) {
                         Text("Copy Code", color = theme.primary, textAlign = TextAlign.Center)
                     }
@@ -406,16 +394,13 @@ fun VaultPinRecoveryDialog(
                         Button(
                             onClick = onRecovered,
                             colors = ButtonDefaults.buttonColors(containerColor = theme.primary),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .press3D(Press3DStyle.BUTTON)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Unlock Vault", color = Color.White, textAlign = TextAlign.Center)
                         }
                     } else {
                         TextButton(
-                            onClick = { if (!isBusy) onDismiss() },
-                            modifier = Modifier.press3D(style = Press3DStyle.BUTTON, enabled = !isBusy)
+                            onClick = { if (!isBusy) onDismiss() }
                         ) {
                             Text("Cancel", color = theme.textSecondary, textAlign = TextAlign.Center)
                         }
@@ -449,10 +434,6 @@ fun VaultPinRecoveryDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = theme.primary),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .press3D(
-                                    style = Press3DStyle.BUTTON,
-                                    enabled = !isBusy && recoveryCode.isNotBlank() && newPin.isNotEmpty() && confirmPin.isNotEmpty()
-                                )
                                 .testTag("vault_recovery_submit")
                         ) {
                             if (isBusy) {

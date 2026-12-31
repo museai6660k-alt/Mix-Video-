@@ -441,7 +441,7 @@ fun HomeScreen(
                 .fillMaxSize()
         ) {
             if (isSelectionMode) {
-                val visibleIds = videos.map { it.id }.toSet()
+                val visibleIds = remember(videos) { videos.mapTo(HashSet(videos.size)) { it.id } }
                 val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedVideoIds }
                 MultiSelectTopBar(
                     selectedCount = selectedVideoIds.size,
@@ -503,8 +503,7 @@ fun HomeScreen(
                             onClick = {
                                 viewModel.setSortOption(option)
                                 isSortMenuOpen = false
-                            },
-                            modifier = Modifier.press3D(Press3DStyle.MENU_ITEM)
+                            }
                         )
                     }
                 }
@@ -536,18 +535,13 @@ fun HomeScreen(
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { viewModel.setSearchQuery("") },
-                                        modifier = Modifier.press3D(Press3DStyle.ICON)
-                                    ) {
+                                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
                                         Icon(Icons.Filled.Clear, contentDescription = strings.clear, tint = theme.textMuted)
                                     }
                                 }
                                 IconButton(
                                     onClick = launchVoiceSearch,
-                                    modifier = Modifier
-                                        .press3D(Press3DStyle.ICON)
-                                        .testTag("video_voice_search_button")
+                                    modifier = Modifier.testTag("video_voice_search_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
@@ -610,8 +604,7 @@ fun HomeScreen(
                             borderWidth = 1.dp,
                             selectedBorderWidth = 1.dp
                         ),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                        shape = RoundedCornerShape(20.dp)
                     )
                 }
             }
@@ -654,6 +647,9 @@ fun HomeScreen(
                     )
                 }
             } else if (selectedFolder == null && selectedCategory != VideoCategory.ALL) {
+                val historyPosByUri = remember(history) {
+                    history.associate { it.uri to it.lastPositionMs }
+                }
                 if (videos.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -700,7 +696,11 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item(span = { GridItemSpan(2) }) {
+                        item(
+                            key = "category_header_grid",
+                            contentType = "section_header",
+                            span = { GridItemSpan(2) }
+                        ) {
                             SectionListHeader(
                                 title = "${strings.videoCategoryLabel(selectedCategory)} (${videos.size})",
                                 trailing = if (selectedCategory == VideoCategory.RECENT) strings.mostRecent else strings.sortOptionLabel(sortOption)
@@ -719,7 +719,7 @@ fun HomeScreen(
                                         toggleSelection(video)
                                     } else {
                                         val resume = if (selectedCategory == VideoCategory.RECENT) {
-                                            history.find { it.uri == video.uri }?.lastPositionMs ?: 0L
+                                            historyPosByUri[video.uri] ?: 0L
                                         } else 0L
                                         onVideoClick(video, videos, resume)
                                     }
@@ -743,7 +743,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        item {
+                        item(key = "category_header_list", contentType = "section_header") {
                             SectionListHeader(
                                 title = "${strings.videoCategoryLabel(selectedCategory)} (${videos.size})",
                                 trailing = if (selectedCategory == VideoCategory.RECENT) strings.mostRecent else strings.sortOptionLabel(sortOption)
@@ -762,7 +762,7 @@ fun HomeScreen(
                                         toggleSelection(video)
                                     } else {
                                         val resume = if (selectedCategory == VideoCategory.RECENT) {
-                                            history.find { it.uri == video.uri }?.lastPositionMs ?: 0L
+                                            historyPosByUri[video.uri] ?: 0L
                                         } else 0L
                                         onVideoClick(video, videos, resume)
                                     }
@@ -791,7 +791,11 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (selectedCategory == VideoCategory.ALL && history.isNotEmpty() && searchQuery.isBlank()) {
-                            item(span = { GridItemSpan(2) }) {
+                            item(
+                                key = "recent_section_grid",
+                                contentType = "recent_section",
+                                span = { GridItemSpan(2) }
+                            ) {
                                 RecentlyPlayedSection(
                                     historyList = history,
                                     allVideos = rawVideos,
@@ -801,7 +805,11 @@ fun HomeScreen(
                             }
                         }
 
-                        item(key = "folders_header_grid", span = { GridItemSpan(2) }) {
+                        item(
+                            key = "folders_header_grid",
+                            contentType = "section_header",
+                            span = { GridItemSpan(2) }
+                        ) {
                             SectionListHeader(
                                 title = "${strings.videoFolders} (${videoFolders.size})",
                                 trailing = strings.sortOptionLabel(sortOption)
@@ -861,7 +869,11 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (selectedCategory == VideoCategory.ALL && folderHistory.isNotEmpty() && searchQuery.isBlank()) {
-                            item(key = "folder_recent_grid", span = { GridItemSpan(2) }) {
+                            item(
+                                key = "folder_recent_grid",
+                                contentType = "recent_section",
+                                span = { GridItemSpan(2) }
+                            ) {
                                 RecentlyPlayedSection(
                                     historyList = folderHistory,
                                     allVideos = rawVideos,
@@ -871,7 +883,11 @@ fun HomeScreen(
                             }
                         }
 
-                        item(key = "folder_header_grid", span = { GridItemSpan(2) }) {
+                        item(
+                            key = "folder_header_grid",
+                            contentType = "section_header",
+                            span = { GridItemSpan(2) }
+                        ) {
                             SectionListHeader(
                                 title = "${folder.name} (${videos.size})",
                                 trailing = strings.sortOptionLabel(sortOption)
@@ -907,7 +923,7 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (selectedCategory == VideoCategory.ALL && folderHistory.isNotEmpty() && searchQuery.isBlank()) {
-                            item {
+                            item(key = "folder_recent_list", contentType = "recent_section") {
                                 RecentlyPlayedSection(
                                     historyList = folderHistory,
                                     allVideos = rawVideos,
@@ -917,7 +933,7 @@ fun HomeScreen(
                             }
                         }
 
-                        item {
+                        item(key = "folder_header_list", contentType = "section_header") {
                             SectionListHeader(
                                 title = "${folder.name} (${videos.size})",
                                 trailing = strings.sortOptionLabel(sortOption)
@@ -1070,10 +1086,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { bulkLockSummaryMessage = null },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
-                ) {
+                TextButton(onClick = { bulkLockSummaryMessage = null }) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
             },
@@ -1274,7 +1287,6 @@ private fun FolderTopBar(
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .press3D(Press3DStyle.ICON)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = false, radius = 21.dp),
@@ -1374,7 +1386,6 @@ fun FolderCard(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .press3D(Press3DStyle.CARD)
                 .clickable(onClick = onClick)
         ) {
             Box(
@@ -1463,7 +1474,6 @@ fun FolderCard(
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .press3D(Press3DStyle.CARD)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1565,7 +1575,6 @@ fun GlassActionButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .press3D(Press3DStyle.ICON)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 21.dp),
@@ -1653,7 +1662,6 @@ private fun RecentlyPlayedSection(
                 Column(
                     modifier = Modifier
                         .width(152.dp)
-                        .press3D(Press3DStyle.CARD)
                         .clickable {
                             val targetPlaylist = if (currentFolderVideos != null && currentFolderVideos.isNotEmpty()) {
                                 currentFolderVideos
@@ -1771,7 +1779,6 @@ private fun EmptyVideoState(
                 modifier = Modifier
                     .fillMaxWidth(0.85f)
                     .height(48.dp)
-                    .press3D(Press3DStyle.BUTTON)
                     .testTag("scan_storage_button")
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))

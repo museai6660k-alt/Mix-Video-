@@ -274,7 +274,6 @@ fun PlayerEqualizerDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(48.dp)
-                            .press3D(Press3DStyle.ICON)
                             .testTag("equalizer_close_button")
                     ) {
                         Icon(
@@ -391,7 +390,6 @@ fun PlayerEqualizerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .press3D(Press3DStyle.BUTTON)
                             .testTag(
                                 if (selectedTab == EqualizerTab.VIDEO) "equalizer_reset_video_button"
                                 else "equalizer_reset_audio_button"
@@ -433,7 +431,6 @@ fun PlayerEqualizerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .press3D(Press3DStyle.BUTTON)
                             .testTag("equalizer_save_preset_button")
                     ) {
                         Icon(
@@ -463,7 +460,6 @@ fun PlayerEqualizerDialog(
                         contentPadding = PaddingValues(horizontal = if (isLandscape) 12.dp else 14.dp, vertical = 8.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .press3D(Press3DStyle.BUTTON)
                             .testTag("equalizer_done_button")
                     ) {
                         Text(
@@ -632,7 +628,6 @@ private fun EqualizerTabButton(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .press3D(Press3DStyle.BUTTON)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -1008,7 +1003,6 @@ private fun EqualizerPresetChip(
         border = BorderStroke(1.dp, if (selected) accentBlue else borderColor),
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .press3D(Press3DStyle.BUTTON)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {

@@ -52,11 +52,9 @@ import com.example.speech.VoiceSearchPhase
 import com.example.speech.VoiceSearchUiState
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
-import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.appFontFamilyFor
 import com.example.ui.theme.panel3DEnter
-import com.example.ui.theme.press3D
 
 @Composable
 fun VoiceSearchDialog(
@@ -157,7 +155,6 @@ fun VoiceSearchDialog(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .press3D(Press3DStyle.BUTTON)
                             .clip(RoundedCornerShape(if (theme.isPremiumLight) 14.dp else 10.dp))
                             .border(
                                 width = 1.dp,
@@ -206,11 +203,6 @@ fun VoiceSearchDialog(
                 Box(
                     modifier = Modifier
                         .size(66.dp)
-                        .press3D(
-                            Press3DStyle.PRIMARY_FAB,
-                            enabled = state.phase == VoiceSearchPhase.ERROR ||
-                                state.phase == VoiceSearchPhase.LISTENING
-                        )
                         .clip(CircleShape)
                         .background(
                             when (state.phase) {
@@ -307,7 +299,6 @@ fun VoiceSearchDialog(
                     onClick = onDismiss,
                     modifier = Modifier
                         .weight(1f)
-                        .press3D(Press3DStyle.BUTTON)
                         .testTag("voice_cancel_button")
                 ) {
                     Text(
@@ -328,7 +319,6 @@ fun VoiceSearchDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .press3D(Press3DStyle.BUTTON)
                             .testTag("voice_retry_button")
                     ) {
                         Text(
@@ -349,7 +339,6 @@ fun VoiceSearchDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .press3D(Press3DStyle.BUTTON)
                             .testTag("voice_done_button")
                     ) {
                         Text(

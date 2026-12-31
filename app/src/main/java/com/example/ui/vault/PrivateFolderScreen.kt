@@ -162,22 +162,26 @@ import com.example.ui.theme.GlassBorderBrush
 import com.example.ui.theme.GlassBorderSubtleBrush
 import com.example.ui.theme.MixBlue
 import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.panel3DEnter
-import com.example.ui.theme.press3D
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Composable
 fun PrivateFolderScreen(
@@ -190,6 +194,15 @@ fun PrivateFolderScreen(
     val coroutineScope = rememberCoroutineScope()
     val vaultManager = remember { PrivateVaultManager(context) }
     val thumbnailCache = remember { LruCache<String, ImageBitmap>(16) }
+    val thumbnailSemaphore = remember { Semaphore(2) }
+    val inFlightThumbnails = remember { ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>() }
+    val failedThumbnailKeys = remember { ConcurrentHashMap.newKeySet<String>() }
+
+    fun clearTempFilesAsync() {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { vaultManager.clearTempFiles() }
+        }
+    }
 
     // Screen Security: Block screenshots & screen recording with FLAG_SECURE
     DisposableEffect(Unit) {
@@ -198,7 +211,8 @@ fun PrivateFolderScreen(
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             thumbnailCache.evictAll()
-            vaultManager.clearTempFiles()
+            failedThumbnailKeys.clear()
+            clearTempFilesAsync()
         }
     }
 
@@ -284,7 +298,8 @@ fun PrivateFolderScreen(
                 bulkPendingDelete = emptyList()
                 selectedItemIds = emptySet()
                 thumbnailCache.evictAll()
-                vaultManager.clearTempFiles()
+                failedThumbnailKeys.clear()
+                clearTempFilesAsync()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -301,9 +316,12 @@ fun PrivateFolderScreen(
         }
     }
 
-    // Function to reload vault items
+    // Function to reload vault items off the main thread
     fun loadItems() {
-        vaultItems = vaultManager.getVaultItems()
+        coroutineScope.launch {
+            val items = withContext(Dispatchers.IO) { vaultManager.getVaultItems() }
+            vaultItems = items
+        }
     }
 
     LaunchedEffect(isUnlocked) {
@@ -314,7 +332,10 @@ fun PrivateFolderScreen(
 
     LaunchedEffect(restoreState.completedItemVersion) {
         if (restoreState.completedItemVersion > 0L) {
-            restoreState.lastRestoredItemId?.let { thumbnailCache.remove(it) }
+            restoreState.lastRestoredItemId?.let { restoredId ->
+                thumbnailCache.remove(restoredId)
+                failedThumbnailKeys.removeIf { it.startsWith("$restoredId:") }
+            }
             if (isUnlocked) {
                 loadItems()
             }
@@ -495,22 +516,28 @@ fun PrivateFolderScreen(
         val remaining = pendingImportQueue
         pendingImportQueue = emptyList()
 
-        if (activityResult.resultCode == Activity.RESULT_OK && target != null) {
-            vaultManager.confirmPublicOriginalRemoved(target, null, itemId)
-            importBatchSucceeded += 1
-            loadItems()
-        } else {
-            if (itemId != null) {
-                vaultManager.rollbackUnremovedImport(itemId)
+        coroutineScope.launch {
+            if (activityResult.resultCode == Activity.RESULT_OK && target != null) {
+                withContext(Dispatchers.IO) {
+                    vaultManager.confirmPublicOriginalRemoved(target, null, itemId)
+                }
+                importBatchSucceeded += 1
                 loadItems()
+            } else {
+                if (itemId != null) {
+                    withContext(Dispatchers.IO) {
+                        vaultManager.rollbackUnremovedImport(itemId)
+                    }
+                    loadItems()
+                }
+                importBatchFailures = importBatchFailures + strings.systemPermissionDeclined
             }
-            importBatchFailures = importBatchFailures + strings.systemPermissionDeclined
-        }
 
-        if (remaining.isNotEmpty()) {
-            processNextInQueueRef(remaining, selectedImportMode)
-        } else {
-            finishBatchCallback()
+            if (remaining.isNotEmpty()) {
+                processNextInQueueRef(remaining, selectedImportMode)
+            } else {
+                finishBatchCallback()
+            }
         }
     }
 
@@ -577,7 +604,9 @@ fun PrivateFolderScreen(
                                         isExternalPickerActive = false
                                         pendingConsentTargetUri = null
                                         pendingConsentItemId = null
-                                        vaultManager.rollbackUnremovedImport(result.item.id)
+                                        withContext(Dispatchers.IO) {
+                                            vaultManager.rollbackUnremovedImport(result.item.id)
+                                        }
                                         importBatchFailures = importBatchFailures +
                                             strings.formatCouldNotRequestDeletePerm(result.item.title)
                                         if (remainingAfter.isNotEmpty()) {
@@ -662,13 +691,14 @@ fun PrivateFolderScreen(
         } else if (activePlaybackItem != null) {
             activePlaybackItem = null
             playbackTempFile = null
-            vaultManager.clearTempFiles()
+            clearTempFilesAsync()
         } else if (isSelectionMode) {
             selectedItemIds = emptySet()
         } else if (isUnlocked) {
             // Lock and exit
             isUnlocked = false
             thumbnailCache.evictAll()
+            failedThumbnailKeys.clear()
             onBack()
         } else {
             onBack()
@@ -732,8 +762,7 @@ fun PrivateFolderScreen(
                                 }
                                 onBack()
                             }
-                        },
-                        modifier = Modifier.press3D(Press3DStyle.ICON)
+                        }
                     ) {
                         Box(
                             modifier = Modifier
@@ -804,9 +833,7 @@ fun PrivateFolderScreen(
                     ) {
                         IconButton(
                             onClick = { showSecurityDialog = true },
-                            modifier = Modifier
-                                .press3D(Press3DStyle.ICON)
-                                .testTag("vault_security_settings_button")
+                            modifier = Modifier.testTag("vault_security_settings_button")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -833,10 +860,10 @@ fun PrivateFolderScreen(
                                 bulkPendingDelete = emptyList()
                                 selectedItemIds = emptySet()
                                 thumbnailCache.evictAll()
-                                vaultManager.clearTempFiles()
+                                failedThumbnailKeys.clear()
+                                clearTempFilesAsync()
                                 Toast.makeText(context, strings.vaultLocked, Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.press3D(Press3DStyle.ICON)
+                            }
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1068,10 +1095,6 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
-                                                            .press3D(
-                                                                style = Press3DStyle.BUTTON,
-                                                                enabled = !isLockedOut && isPinConfigured
-                                                            )
                                                             .testTag("vault_pin_key_bio")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E293B) else Color(0xFFEBF5FF))
@@ -1094,10 +1117,6 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
-                                                            .press3D(
-                                                                style = Press3DStyle.BUTTON,
-                                                                enabled = enteredPin.isNotEmpty() && !isLockedOut
-                                                            )
                                                             .testTag("vault_pin_key_del")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E2433) else Color(0xFFF1F5F9))
@@ -1123,10 +1142,6 @@ fun PrivateFolderScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .size(effectiveKeySize)
-                                                            .press3D(
-                                                                style = Press3DStyle.BUTTON,
-                                                                enabled = !isLockedOut && enteredPin.length < 4
-                                                            )
                                                             .testTag("vault_pin_key_$key")
                                                             .clip(CircleShape)
                                                             .background(if (theme.isDark) Color(0xFF1E2433) else Color(0xFFF8FAFC))
@@ -1213,9 +1228,7 @@ fun PrivateFolderScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     TextButton(
                                         onClick = { showRecoveryDialog = true },
-                                        modifier = Modifier
-                                            .press3D(Press3DStyle.BUTTON)
-                                            .testTag("vault_forgot_pin_button")
+                                        modifier = Modifier.testTag("vault_forgot_pin_button")
                                     ) {
                                         Text(
                                             text = "Forgot PIN?",
@@ -1235,17 +1248,21 @@ fun PrivateFolderScreen(
                 // UNLOCKED VAULT CONTENT
                 val unlockedFontScale = LocalDensity.current.fontScale
                 val useScrollableTabs = unlockedFontScale >= 1.25f
-                val videoCount = vaultItems.count { it.isVideo }
-                val audioCount = vaultItems.count { !it.isVideo }
-                val tabLabels = listOf(
-                    "${strings.all} (${vaultItems.size})",
-                    "${strings.videos} ($videoCount)",
-                    "${strings.audio} ($audioCount)"
-                )
-                val filteredItems = when (selectedFilterTab) {
-                    1 -> vaultItems.filter { it.isVideo }
-                    2 -> vaultItems.filter { !it.isVideo }
-                    else -> vaultItems
+                val videoCount = remember(vaultItems) { vaultItems.count { it.isVideo } }
+                val audioCount = remember(vaultItems) { vaultItems.count { !it.isVideo } }
+                val tabLabels = remember(vaultItems.size, videoCount, audioCount, strings) {
+                    listOf(
+                        "${strings.all} (${vaultItems.size})",
+                        "${strings.videos} ($videoCount)",
+                        "${strings.audio} ($audioCount)"
+                    )
+                }
+                val filteredItems = remember(vaultItems, selectedFilterTab) {
+                    when (selectedFilterTab) {
+                        1 -> vaultItems.filter { it.isVideo }
+                        2 -> vaultItems.filter { !it.isVideo }
+                        else -> vaultItems
+                    }
                 }
                 val toggleSelection: (VaultMediaItem) -> Unit = { item ->
                     selectedItemIds = if (item.id in selectedItemIds) {
@@ -1256,7 +1273,7 @@ fun PrivateFolderScreen(
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (isSelectionMode) {
-                        val visibleIds = filteredItems.map { it.id }.toSet()
+                        val visibleIds = remember(filteredItems) { filteredItems.map { it.id }.toSet() }
                         val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedItemIds }
                         MultiSelectTopBar(
                             selectedCount = selectedItemIds.size,
@@ -1287,9 +1304,7 @@ fun PrivateFolderScreen(
                                 Tab(
                                     selected = selectedFilterTab == index,
                                     onClick = { selectedFilterTab = index },
-                                    modifier = Modifier
-                                        .press3D(Press3DStyle.BUTTON)
-                                        .testTag("vault_filter_tab_$index"),
+                                    modifier = Modifier.testTag("vault_filter_tab_$index"),
                                     text = {
                                         Text(
                                             text = label,
@@ -1320,9 +1335,7 @@ fun PrivateFolderScreen(
                                 Tab(
                                     selected = selectedFilterTab == index,
                                     onClick = { selectedFilterTab = index },
-                                    modifier = Modifier
-                                        .press3D(Press3DStyle.BUTTON)
-                                        .testTag("vault_filter_tab_$index"),
+                                    modifier = Modifier.testTag("vault_filter_tab_$index"),
                                     text = {
                                         Text(
                                             text = label,
@@ -1393,7 +1406,6 @@ fun PrivateFolderScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .press3D(Press3DStyle.BUTTON)
                                         .testTag("vault_empty_import_button")
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1409,16 +1421,55 @@ fun PrivateFolderScreen(
                                 contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                items(filteredItems, key = { it.id }) { item ->
+                                items(
+                                    items = filteredItems,
+                                    key = { it.id },
+                                    contentType = { if (it.isVideo) "vault_video" else "vault_audio" }
+                                ) { item ->
                                     VaultItemRow(
                                         item = item,
                                         cachedThumbnail = if (item.isVideo) thumbnailCache.get(item.id) else null,
                                         isSelectionMode = isSelectionMode,
                                         isSelected = item.id in selectedItemIds,
                                         loadThumbnail = { target ->
-                                            thumbnailCache.get(target.id) ?: withContext(Dispatchers.IO) {
-                                                vaultManager.loadEncryptedThumbnailBitmap(target)?.asImageBitmap()?.also { bmp ->
-                                                    thumbnailCache.put(target.id, bmp)
+                                            val cached = thumbnailCache.get(target.id)
+                                            if (cached != null) {
+                                                cached
+                                            } else {
+                                                val thumbKey = "${target.id}:${target.thumbnailFileName}"
+                                                if (target.thumbnailFileName.isBlank() || failedThumbnailKeys.contains(thumbKey)) {
+                                                    null
+                                                } else {
+                                                    var isOwner = false
+                                                    val deferred = inFlightThumbnails.computeIfAbsent(thumbKey) {
+                                                        isOwner = true
+                                                        CompletableDeferred()
+                                                    }
+                                                    if (!isOwner) {
+                                                        deferred.await()
+                                                    } else {
+                                                        try {
+                                                            val loaded = withContext(Dispatchers.IO) {
+                                                                thumbnailSemaphore.withPermit {
+                                                                    thumbnailCache.get(target.id)
+                                                                        ?: vaultManager.loadEncryptedThumbnailBitmap(target)?.asImageBitmap()?.also { bmp ->
+                                                                            thumbnailCache.put(target.id, bmp)
+                                                                        }
+                                                                }
+                                                            }
+                                                            if (loaded == null) {
+                                                                failedThumbnailKeys.add(thumbKey)
+                                                            }
+                                                            deferred.complete(loaded)
+                                                            loaded
+                                                        } catch (t: Throwable) {
+                                                            deferred.complete(null)
+                                                            if (t is CancellationException) throw t
+                                                            null
+                                                        } finally {
+                                                            inFlightThumbnails.remove(thumbKey, deferred)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         },
@@ -1441,6 +1492,7 @@ fun PrivateFolderScreen(
                                                                 if (updated != null && updated != item) {
                                                                     withContext(Dispatchers.Main) {
                                                                         thumbnailCache.remove(item.id)
+                                                                        failedThumbnailKeys.removeIf { it.startsWith("${item.id}:") }
                                                                         loadItems()
                                                                     }
                                                                 }
@@ -1459,15 +1511,19 @@ fun PrivateFolderScreen(
                                         },
                                         onLongClick = { toggleSelection(item) },
                                         onToggleFavorite = {
-                                            val updated = vaultManager.toggleFavorite(item.id)
-                                            loadItems()
-                                            if (updated != null) {
-                                                val msg = if (updated.isFavorite) {
-                                                    strings.addToFavorites
-                                                } else {
-                                                    strings.removeFromFavorites
+                                            coroutineScope.launch {
+                                                val updated = withContext(Dispatchers.IO) {
+                                                    vaultManager.toggleFavorite(item.id)
                                                 }
-                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                loadItems()
+                                                if (updated != null) {
+                                                    val msg = if (updated.isFavorite) {
+                                                        strings.addToFavorites
+                                                    } else {
+                                                        strings.removeFromFavorites
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
                                             }
                                         },
                                         onRename = {
@@ -1490,10 +1546,15 @@ fun PrivateFolderScreen(
                             MultiSelectBottomActionBar(
                                 selectedCount = selectedItems.size,
                                 onFavorite = {
-                                    selectedItems.filter { !it.isFavorite }.forEach { vaultManager.toggleFavorite(it.id) }
-                                    loadItems()
+                                    val toFavorite = selectedItems.filter { !it.isFavorite }
                                     selectedItemIds = emptySet()
-                                    Toast.makeText(context, strings.addedToFavoritesBulk, Toast.LENGTH_SHORT).show()
+                                    coroutineScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            toFavorite.forEach { vaultManager.toggleFavorite(it.id) }
+                                        }
+                                        loadItems()
+                                        Toast.makeText(context, strings.addedToFavoritesBulk, Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                                 onShare = null, // Strict privacy: never expose Private Vault media to share targets
                                 onRestore = { performRestoreBulk(selectedItems) },
@@ -1514,7 +1575,6 @@ fun PrivateFolderScreen(
                                     .align(Alignment.BottomEnd)
                                     .padding(16.dp)
                                     .widthIn(max = 260.dp)
-                                    .press3D(Press3DStyle.PRIMARY_FAB)
                                     .testTag("vault_import_fab")
                             ) {
                                 Row(
@@ -1641,9 +1701,7 @@ fun PrivateFolderScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         TextButton(
                             onClick = { VaultRestoreCoordinator.cancelRestore() },
-                            modifier = Modifier
-                                .press3D(Press3DStyle.BUTTON)
-                                .testTag("vault_restore_cancel_button")
+                            modifier = Modifier.testTag("vault_restore_cancel_button")
                         ) {
                             Text(
                                 text = strings.cancelRestore,
@@ -1727,9 +1785,7 @@ fun PrivateFolderScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         TextButton(
                             onClick = { activeImportJob?.cancel() },
-                            modifier = Modifier
-                                .press3D(Press3DStyle.BUTTON)
-                                .testTag("vault_import_cancel_button")
+                            modifier = Modifier.testTag("vault_import_cancel_button")
                         ) {
                             Text(
                                 text = strings.cancelImport,
@@ -1776,6 +1832,7 @@ fun PrivateFolderScreen(
                                         if (updated != null && updated != nextItem) {
                                             withContext(Dispatchers.Main) {
                                                 thumbnailCache.remove(nextItem.id)
+                                                failedThumbnailKeys.removeIf { it.startsWith("${nextItem.id}:") }
                                                 loadItems()
                                             }
                                         }
@@ -1796,14 +1853,14 @@ fun PrivateFolderScreen(
                     isSwitchingVaultVideo = false
                     activePlaybackItem = null
                     playbackTempFile = null
-                    vaultManager.clearTempFiles()
+                    clearTempFilesAsync()
                     itemPendingDelete = target
                 },
                 onDismiss = {
                     isSwitchingVaultVideo = false
                     activePlaybackItem = null
                     playbackTempFile = null
-                    vaultManager.clearTempFiles()
+                    clearTempFilesAsync()
                 }
             )
         } else {
@@ -1813,7 +1870,7 @@ fun PrivateFolderScreen(
                 onDismiss = {
                     activePlaybackItem = null
                     playbackTempFile = null
-                    vaultManager.clearTempFiles()
+                    clearTempFilesAsync()
                 }
             )
         }
@@ -1838,19 +1895,22 @@ fun PrivateFolderScreen(
                         val id = itemPendingDelete!!.id
                         itemPendingDelete = null
                         thumbnailCache.remove(id)
-                        vaultManager.deleteItem(id)
-                        loadItems()
-                        Toast.makeText(context, strings.itemPermanentlyDeleted, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                        failedThumbnailKeys.removeIf { it.startsWith("$id:") }
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                vaultManager.deleteItem(id)
+                            }
+                            loadItems()
+                            Toast.makeText(context, strings.itemPermanentlyDeleted, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 ) {
                     Text(strings.delete, color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { itemPendingDelete = null },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { itemPendingDelete = null }
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -1881,25 +1941,30 @@ fun PrivateFolderScreen(
                         bulkPendingDelete = emptyList()
                         targets.forEach { target ->
                             thumbnailCache.remove(target.id)
-                            vaultManager.deleteItem(target.id)
+                            failedThumbnailKeys.removeIf { it.startsWith("${target.id}:") }
                         }
                         selectedItemIds = emptySet()
-                        loadItems()
-                        Toast.makeText(
-                            context,
-                            strings.formatBulkDeleted(targets.size, targets.size),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                targets.forEach { target ->
+                                    vaultManager.deleteItem(target.id)
+                                }
+                            }
+                            loadItems()
+                            Toast.makeText(
+                                context,
+                                strings.formatBulkDeleted(targets.size, targets.size),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 ) {
                     Text(strings.delete, color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { bulkPendingDelete = emptyList() },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { bulkPendingDelete = emptyList() }
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -1922,15 +1987,20 @@ fun PrivateFolderScreen(
             existingFileNamesLower = existingNamesLower,
             externalError = renameError,
             onConfirm = { newBaseName ->
-                when (val res = vaultManager.renameVaultItem(targetItem.id, newBaseName)) {
-                    is VaultRenameResult.Success -> {
-                        itemPendingRename = null
-                        renameError = null
-                        loadItems()
-                        Toast.makeText(context, strings.fileRenamedSuccess, Toast.LENGTH_SHORT).show()
+                coroutineScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        vaultManager.renameVaultItem(targetItem.id, newBaseName)
                     }
-                    is VaultRenameResult.Failure -> {
-                        renameError = res.errorMessage
+                    when (res) {
+                        is VaultRenameResult.Success -> {
+                            itemPendingRename = null
+                            renameError = null
+                            loadItems()
+                            Toast.makeText(context, strings.fileRenamedSuccess, Toast.LENGTH_SHORT).show()
+                        }
+                        is VaultRenameResult.Failure -> {
+                            renameError = res.errorMessage
+                        }
                     }
                 }
             },
@@ -1978,17 +2048,14 @@ fun PrivateFolderScreen(
                             VaultRestoreCoordinator.dismissPermissionRequest(context)
                         }
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.BUTTON)
-                        .testTag("vault_grant_folder_access_button")
+                    modifier = Modifier.testTag("vault_grant_folder_access_button")
                 ) {
                     Text(strings.restoreGrantFolderAccess, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { VaultRestoreCoordinator.dismissPermissionRequest(context) },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { VaultRestoreCoordinator.dismissPermissionRequest(context) }
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -2012,8 +2079,7 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { restoreErrorMessage = null },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { restoreErrorMessage = null }
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2034,8 +2100,7 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { publicDeleteWarningMessage = null },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { publicDeleteWarningMessage = null }
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2056,8 +2121,7 @@ fun PrivateFolderScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { importSummaryMessage = null },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    onClick = { importSummaryMessage = null }
                 ) {
                     Text(strings.ok, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2074,13 +2138,17 @@ fun PrivateFolderScreen(
                 val remaining = pendingImportQueue
                 pendingReadOnlyCopyItem = null
                 pendingImportQueue = emptyList()
-                vaultManager.rollbackUnremovedImport(item.id)
-                loadItems()
-                importBatchFailures = importBatchFailures + strings.formatKeptOriginalOnly(item.title)
-                if (remaining.isNotEmpty()) {
-                    processNextInQueueRef(remaining, selectedImportMode)
-                } else {
-                    finishBatchCallback()
+                coroutineScope.launch {
+                    withContext(Dispatchers.IO) {
+                        vaultManager.rollbackUnremovedImport(item.id)
+                    }
+                    loadItems()
+                    importBatchFailures = importBatchFailures + strings.formatKeptOriginalOnly(item.title)
+                    if (remaining.isNotEmpty()) {
+                        processNextInQueueRef(remaining, selectedImportMode)
+                    } else {
+                        finishBatchCallback()
+                    }
                 }
             },
             title = { Text(strings.originalCopyNotRemoved, color = theme.textPrimary, fontWeight = FontWeight.Bold) },
@@ -2099,16 +2167,19 @@ fun PrivateFolderScreen(
                         val remaining = pendingImportQueue
                         pendingReadOnlyCopyItem = null
                         pendingImportQueue = emptyList()
-                        vaultManager.keepImportAsCopy(item.id)
-                        importBatchSucceeded += 1
-                        loadItems()
-                        if (remaining.isNotEmpty()) {
-                            processNextInQueueRef(remaining, selectedImportMode)
-                        } else {
-                            finishBatchCallback()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                vaultManager.keepImportAsCopy(item.id)
+                            }
+                            importBatchSucceeded += 1
+                            loadItems()
+                            if (remaining.isNotEmpty()) {
+                                processNextInQueueRef(remaining, selectedImportMode)
+                            } else {
+                                finishBatchCallback()
+                            }
                         }
-                    },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    }
                 ) {
                     Text(strings.keepAsCopy, color = theme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -2119,16 +2190,19 @@ fun PrivateFolderScreen(
                         val remaining = pendingImportQueue
                         pendingReadOnlyCopyItem = null
                         pendingImportQueue = emptyList()
-                        vaultManager.rollbackUnremovedImport(item.id)
-                        loadItems()
-                        importBatchFailures = importBatchFailures + strings.formatCancelledOriginalKept(item.title)
-                        if (remaining.isNotEmpty()) {
-                            processNextInQueueRef(remaining, selectedImportMode)
-                        } else {
-                            finishBatchCallback()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                vaultManager.rollbackUnremovedImport(item.id)
+                            }
+                            loadItems()
+                            importBatchFailures = importBatchFailures + strings.formatCancelledOriginalKept(item.title)
+                            if (remaining.isNotEmpty()) {
+                                processNextInQueueRef(remaining, selectedImportMode)
+                            } else {
+                                finishBatchCallback()
+                            }
                         }
-                    },
-                    modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                    }
                 ) {
                     Text(strings.cancel, color = theme.textSecondary)
                 }
@@ -2222,7 +2296,6 @@ fun PrivateFolderScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 44.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                                     .testTag("vault_mode_move")
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(if (isMove) theme.primary else Color.Transparent)
@@ -2242,7 +2315,6 @@ fun PrivateFolderScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 44.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                                     .testTag("vault_mode_copy")
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(if (!isMove) theme.primary else Color.Transparent)
@@ -2273,7 +2345,6 @@ fun PrivateFolderScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 40.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                                     .testTag("vault_mode_move")
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(if (isMove) theme.primary else Color.Transparent)
@@ -2295,7 +2366,6 @@ fun PrivateFolderScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 40.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                                     .testTag("vault_mode_copy")
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(if (!isMove) theme.primary else Color.Transparent)
@@ -2322,7 +2392,6 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2371,7 +2440,6 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2414,7 +2482,6 @@ fun PrivateFolderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.CARD)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (theme.isDark) Color(0xFF1E283D) else if (theme.isPremiumLight) theme.surface else Color(0xFFF1F5F9))
                             .border(1.dp, theme.border, RoundedCornerShape(14.dp))
@@ -2455,9 +2522,7 @@ fun PrivateFolderScreen(
 
                     TextButton(
                         onClick = { showImportSourceDialog = false },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .press3D(Press3DStyle.BUTTON)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.cancel, color = theme.textSecondary, fontWeight = FontWeight.SemiBold)
                     }
@@ -2500,7 +2565,6 @@ internal fun VaultItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .press3D(Press3DStyle.CARD)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) theme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .border(
@@ -2669,9 +2733,7 @@ internal fun VaultItemRow(
         Box {
             IconButton(
                 onClick = { showMenu = true },
-                modifier = Modifier
-                    .press3D(Press3DStyle.ICON)
-                    .testTag("vault_item_menu_${item.id}")
+                modifier = Modifier.testTag("vault_item_menu_${item.id}")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
@@ -2711,9 +2773,7 @@ internal fun VaultItemRow(
                         showMenu = false
                         onToggleFavorite()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("vault_menu_favorite")
+                    modifier = Modifier.testTag("vault_menu_favorite")
                 )
 
                 DropdownMenuItem(
@@ -2738,9 +2798,7 @@ internal fun VaultItemRow(
                         showMenu = false
                         onRename()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("vault_menu_rename")
+                    modifier = Modifier.testTag("vault_menu_rename")
                 )
 
                 DropdownMenuItem(
@@ -2765,9 +2823,7 @@ internal fun VaultItemRow(
                         showMenu = false
                         onRestore()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("vault_menu_restore")
+                    modifier = Modifier.testTag("vault_menu_restore")
                 )
 
                 DropdownMenuItem(
@@ -2792,9 +2848,7 @@ internal fun VaultItemRow(
                         showMenu = false
                         onShowInfo()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("vault_menu_info")
+                    modifier = Modifier.testTag("vault_menu_info")
                 )
 
                 DropdownMenuItem(
@@ -2819,9 +2873,7 @@ internal fun VaultItemRow(
                         showMenu = false
                         onDelete()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("vault_menu_delete")
+                    modifier = Modifier.testTag("vault_menu_delete")
                 )
             }
         }
@@ -2884,8 +2936,7 @@ private fun VaultItemInformationDialog(
                         fontWeight = FontWeight.Bold
                     )
                     IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.press3D(Press3DStyle.ICON)
+                        onClick = onDismiss
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -2918,7 +2969,6 @@ private fun VaultItemInformationDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                         .testTag("vault_info_close_button")
                 ) {
                     Text(strings.ok, color = Color.White, fontWeight = FontWeight.Bold)
@@ -3246,9 +3296,7 @@ private fun SecureVaultPlayerDialog(
                     ) {
                         IconButton(
                             onClick = { vlcController?.togglePlayPause() },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .press3D(Press3DStyle.ICON)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (vlcIsPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -3357,7 +3405,6 @@ private fun SecureVaultPlayerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                             ) {
                                 Text(strings.switchToFfmpegSoftware, textAlign = TextAlign.Center)
                             }
@@ -3374,7 +3421,6 @@ private fun SecureVaultPlayerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .press3D(Press3DStyle.BUTTON)
                             ) {
                                 Text(strings.playVideoWithoutAudio, color = Color.White, textAlign = TextAlign.Center)
                             }
@@ -3385,7 +3431,6 @@ private fun SecureVaultPlayerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                         ) {
                             Text(strings.close, color = Color.White, textAlign = TextAlign.Center)
                         }
@@ -3400,7 +3445,6 @@ private fun SecureVaultPlayerDialog(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(12.dp)
-                    .press3D(Press3DStyle.ICON)
             ) {
                 Box(
                     modifier = Modifier

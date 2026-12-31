@@ -347,7 +347,7 @@ fun AudioScreen(
                 .fillMaxSize()
         ) {
             if (isSelectionMode) {
-                val visibleIds = currentListAudios.map { it.id }.toSet()
+                val visibleIds = remember(currentListAudios) { currentListAudios.mapTo(HashSet(currentListAudios.size)) { it.id } }
                 val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedAudioIds }
                 MultiSelectTopBar(
                     selectedCount = selectedAudioIds.size,
@@ -462,18 +462,13 @@ fun AudioScreen(
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { viewModel.setSearchQuery("") },
-                                        modifier = Modifier.press3D(Press3DStyle.ICON)
-                                    ) {
+                                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
                                         Icon(Icons.Filled.Clear, contentDescription = strings.clear, tint = theme.textMuted)
                                     }
                                 }
                                 IconButton(
                                     onClick = launchVoiceSearch,
-                                    modifier = Modifier
-                                        .press3D(Press3DStyle.ICON)
-                                        .testTag("audio_voice_search_button")
+                                    modifier = Modifier.testTag("audio_voice_search_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
@@ -540,8 +535,7 @@ fun AudioScreen(
                             borderWidth = 1.dp,
                             selectedBorderWidth = 1.dp
                         ),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.press3D(Press3DStyle.BUTTON)
+                        shape = RoundedCornerShape(20.dp)
                     )
                 }
             }
@@ -583,9 +577,7 @@ fun AudioScreen(
                             ) {
                                 IconButton(
                                     onClick = { openedPlaylist = null },
-                                    modifier = Modifier
-                                        .press3D(Press3DStyle.ICON)
-                                        .testTag("playlist_back_button")
+                                    modifier = Modifier.testTag("playlist_back_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -625,7 +617,6 @@ fun AudioScreen(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .height(40.dp)
-                                        .press3D(Press3DStyle.BUTTON)
                                         .testTag("playlist_play_all_button")
                                 ) {
                                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -856,11 +847,11 @@ fun AudioScreen(
             }
         }
         val existingNamesLower = remember(targetAudio, rawAudios) {
-            val targetParent = targetAudio.path.takeIf { it.isNotBlank() }?.let { java.io.File(it).parent }
+            val targetParent = targetAudio.path.takeIf { it.isNotBlank() }?.substringBeforeLast('/', "")?.ifBlank { null }
             rawAudios
                 .filter {
                     it.id != targetAudio.id &&
-                        (targetParent == null || it.path.isBlank() || java.io.File(it.path).parent == targetParent)
+                        (targetParent == null || it.path.isBlank() || it.path.substringBeforeLast('/', "") == targetParent)
                 }
                 .map { (it.displayName.ifBlank { it.title }).lowercase(Locale.ROOT) }
                 .toSet()
@@ -1077,7 +1068,6 @@ private fun SongListItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .press3D(Press3DStyle.CARD)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isSelected) theme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .border(
@@ -1145,9 +1135,7 @@ private fun SongListItem(
         Box {
             IconButton(
                 onClick = { isMenuOpen = true },
-                modifier = Modifier
-                    .press3D(Press3DStyle.ICON)
-                    .testTag("audio_menu_button_${audio.id}")
+                modifier = Modifier.testTag("audio_menu_button_${audio.id}")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
@@ -1182,9 +1170,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onAddToPlaylist()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_playlist")
+                    modifier = Modifier.testTag("audio_menu_playlist")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1208,9 +1194,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onToggleFavorite()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_favorite")
+                    modifier = Modifier.testTag("audio_menu_favorite")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1229,9 +1213,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onLockInVault()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_vault")
+                    modifier = Modifier.testTag("audio_menu_vault")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1250,9 +1232,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onShowInfo()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_info")
+                    modifier = Modifier.testTag("audio_menu_info")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1271,9 +1251,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onShare()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_share")
+                    modifier = Modifier.testTag("audio_menu_share")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1292,9 +1270,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onRename()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_rename")
+                    modifier = Modifier.testTag("audio_menu_rename")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1313,9 +1289,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onSleepTimer()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_sleep_timer")
+                    modifier = Modifier.testTag("audio_menu_sleep_timer")
                 )
                 DropdownMenuItem(
                     text = {
@@ -1334,9 +1308,7 @@ private fun SongListItem(
                         isMenuOpen = false
                         onDelete()
                     },
-                    modifier = Modifier
-                        .press3D(Press3DStyle.MENU_ITEM)
-                        .testTag("audio_menu_delete")
+                    modifier = Modifier.testTag("audio_menu_delete")
                 )
             }
         }
@@ -1366,7 +1338,6 @@ private fun PlaylistsContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .press3D(Press3DStyle.BUTTON)
         ) {
             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(19.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -1424,7 +1395,6 @@ private fun PlaylistsContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .press3D(Press3DStyle.CARD)
                             .clickable { onSelectPlaylist(playlist) }
                             .padding(start = 6.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1464,10 +1434,7 @@ private fun PlaylistsContent(
                             }
                         }
 
-                        IconButton(
-                            onClick = { onDeletePlaylist(playlist.id) },
-                            modifier = Modifier.press3D(Press3DStyle.ICON)
-                        ) {
+                        IconButton(onClick = { onDeletePlaylist(playlist.id) }) {
                             Icon(
                                 Icons.Filled.Delete,
                                 contentDescription = strings.deletePlaylist,
@@ -1551,9 +1518,7 @@ fun CreatePlaylistDialog(
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .press3D(Press3DStyle.BUTTON)
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Text(strings.cancel, color = theme.textSecondary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.Medium)
                     }
@@ -1562,9 +1527,7 @@ fun CreatePlaylistDialog(
                         onClick = { if (name.isNotBlank()) onConfirm(name.trim()) },
                         colors = ButtonDefaults.buttonColors(containerColor = theme.primary, contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .press3D(Press3DStyle.BUTTON)
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Text(strings.create, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.SemiBold)
                     }
@@ -1633,7 +1596,6 @@ fun AddToPlaylistDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .press3D(Press3DStyle.MENU_ITEM)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(theme.surface)
                                     .border(1.dp, theme.border, RoundedCornerShape(12.dp))
@@ -1661,7 +1623,6 @@ fun AddToPlaylistDialog(
                     modifier = Modifier
                         .align(Alignment.End)
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                 ) {
                     Text(strings.close, color = theme.textSecondary, fontFamily = com.example.ui.theme.LocalAppFontFamily.current, fontWeight = FontWeight.Medium)
                 }
@@ -1732,7 +1693,6 @@ private fun EmptyAudioState(
                     modifier = Modifier
                         .fillMaxWidth(0.85f)
                         .height(48.dp)
-                        .press3D(Press3DStyle.BUTTON)
                         .testTag("scan_audio_storage_button")
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))

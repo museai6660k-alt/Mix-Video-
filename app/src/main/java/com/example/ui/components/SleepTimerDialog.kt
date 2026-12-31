@@ -60,9 +60,7 @@ import com.example.ui.theme.AppThemeColors
 import com.example.ui.theme.LocalAppFontFamily
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.MixBlue
-import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.panel3DEnter
-import com.example.ui.theme.press3D
 
 internal data class SleepTimerPalette(
     val containerBackground: Color,
@@ -226,7 +224,6 @@ fun AudioSleepTimerDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(48.dp)
-                            .press3D(Press3DStyle.ICON)
                             .testTag("audio_sleep_timer_close")
                     ) {
                         Icon(
@@ -339,7 +336,6 @@ private fun SleepTimerBody(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .press3D(Press3DStyle.BUTTON)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     when {
@@ -431,7 +427,6 @@ private fun SleepTimerBody(
                     ),
                     modifier = Modifier
                         .heightIn(min = 52.dp)
-                        .press3D(Press3DStyle.BUTTON, enabled = isValidCustom)
                         .testTag("sleep_custom_set_button")
                 ) {
                     Text(
@@ -456,7 +451,6 @@ private fun SleepTimerBody(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .press3D(Press3DStyle.BUTTON)
                     .testTag("sleep_cancel_button")
             ) {
                 Text(

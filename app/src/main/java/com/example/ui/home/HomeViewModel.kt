@@ -230,7 +230,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val sorted = matchingVideos.sortedByDescending { it.dateAdded }
             val latest = sorted.firstOrNull()
             val totalSize = matchingVideos.sumOf { it.sizeBytes }
-            val parentPath = latest?.path?.let { java.io.File(it).parent ?: "" } ?: current.path
+            val parentPath = latest?.path?.substringBeforeLast('/', "") ?: current.path
             current.copy(
                 path = parentPath,
                 videoCount = matchingVideos.size,

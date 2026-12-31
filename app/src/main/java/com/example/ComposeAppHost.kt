@@ -736,8 +736,6 @@ private fun MainAppContent(
 
                 if (showFullAudioPlayer && currentAudio != null) {
                     val audio = currentAudio!!
-                    val audioPosition by audioViewModel.currentPositionMs.collectAsState()
-                    val audioDuration by audioViewModel.durationMs.collectAsState()
                     val isShuffle by audioViewModel.isShuffle.collectAsState()
                     val isRepeat by audioViewModel.isRepeat.collectAsState()
                     val favoriteUris by audioViewModel.favoriteUris.collectAsState()
@@ -745,8 +743,8 @@ private fun MainAppContent(
                     FullAudioPlayerSheet(
                         audio = audio,
                         isPlaying = isAudioPlaying,
-                        currentPositionMs = audioPosition,
-                        durationMs = audioDuration,
+                        positionFlow = audioViewModel.currentPositionMs,
+                        durationFlow = audioViewModel.durationMs,
                         isShuffle = isShuffle,
                         isRepeat = isRepeat,
                         isFavorite = isFav,

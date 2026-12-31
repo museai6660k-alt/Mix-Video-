@@ -18,11 +18,16 @@ import android.os.Build
 import android.util.LruCache
 import android.util.Size
 import com.example.data.model.AudioItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 
 /**
@@ -37,9 +42,26 @@ object AudioArtworkLoader {
 
     // Bounded 6 MB artwork cache (~6 full 512x512 ARGB_8888 covers max)
     private const val MAX_CACHE_BYTES = 6 * 1024 * 1024
+    private const val MAX_NEGATIVE_CACHE_SIZE = 512
 
     private val memoryCache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, bitmap: Bitmap): Int = bitmap.byteCount
+    }
+
+    private val decodeSemaphore = Semaphore(3)
+    private val inFlightLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap>>()
+    private val failedKeys = object : LinkedHashSet<String>() {
+        override fun add(element: String): Boolean {
+            val added = super.add(element)
+            while (size > MAX_NEGATIVE_CACHE_SIZE) {
+                val eldest = iterator()
+                if (eldest.hasNext()) {
+                    eldest.next()
+                    eldest.remove()
+                } else break
+            }
+            return added
+        }
     }
 
     @Volatile
@@ -51,6 +73,7 @@ object AudioArtworkLoader {
     fun invalidateForRefresh() {
         // Evict cached covers without recycling bitmaps that may still be shown in active notifications
         memoryCache.evictAll()
+        synchronized(failedKeys) { failedKeys.clear() }
         _refreshGeneration.value = _refreshGeneration.value + 1L
     }
 
@@ -89,23 +112,57 @@ object AudioArtworkLoader {
         }
     }
 
-    suspend fun loadArtworkOrDefault(context: Context, audio: AudioItem): Bitmap =
-        withContext(Dispatchers.IO) {
-            val key = cacheKeyFor(audio)
-            memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+    internal fun isNegativeCached(key: String): Boolean =
+        synchronized(failedKeys) { failedKeys.contains(key) }
 
-            val extracted = extractEmbeddedOrStoreArtwork(context.applicationContext, audio)
-            if (extracted != null) {
-                val square = centerCropSquareBitmap(extracted, TARGET_ARTWORK_SIZE_PX)
-                if (square !== extracted) {
-                    runCatching { extracted.recycle() }
-                }
-                memoryCache.put(key, square)
-                return@withContext square
-            }
-
-            getOrCreateDefaultArtwork()
+    suspend fun loadArtworkOrDefault(context: Context, audio: AudioItem): Bitmap {
+        val key = cacheKeyFor(audio)
+        memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
+        if (synchronized(failedKeys) { failedKeys.contains(key) }) {
+            return getOrCreateDefaultArtwork()
         }
+
+        var isOwner = false
+        val deferred = inFlightLoads.computeIfAbsent(key) {
+            isOwner = true
+            CompletableDeferred()
+        }
+        if (!isOwner) {
+            return deferred.await()
+        }
+
+        return try {
+            val bitmap = withContext(Dispatchers.IO) {
+                decodeSemaphore.withPermit {
+                    memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withPermit it }
+                    if (synchronized(failedKeys) { failedKeys.contains(key) }) {
+                        return@withPermit getOrCreateDefaultArtwork()
+                    }
+                    val extracted = extractEmbeddedOrStoreArtwork(context.applicationContext, audio)
+                    if (extracted != null) {
+                        val square = centerCropSquareBitmap(extracted, TARGET_ARTWORK_SIZE_PX)
+                        if (square !== extracted) {
+                            runCatching { extracted.recycle() }
+                        }
+                        memoryCache.put(key, square)
+                        square
+                    } else {
+                        synchronized(failedKeys) { failedKeys.add(key) }
+                        getOrCreateDefaultArtwork()
+                    }
+                }
+            }
+            deferred.complete(bitmap)
+            bitmap
+        } catch (t: Throwable) {
+            val fallback = getOrCreateDefaultArtwork()
+            deferred.complete(fallback)
+            if (t is CancellationException) throw t
+            fallback
+        } finally {
+            inFlightLoads.remove(key, deferred)
+        }
+    }
 
     private fun extractEmbeddedOrStoreArtwork(context: Context, audio: AudioItem): Bitmap? {
         val audioUriStr = audio.uri.trim()
@@ -355,6 +412,7 @@ object AudioArtworkLoader {
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         ) {
             memoryCache.evictAll()
+            synchronized(failedKeys) { failedKeys.clear() }
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
@@ -364,6 +422,7 @@ object AudioArtworkLoader {
 
     fun clearCache() {
         memoryCache.evictAll()
+        synchronized(failedKeys) { failedKeys.clear() }
         defaultArtwork = null
     }
 }

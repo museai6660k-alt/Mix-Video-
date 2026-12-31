@@ -176,7 +176,7 @@ object AppPreferences {
     fun setLanguage(context: Context, lang: String) {
         val normalized = normalizeLanguage(lang)
         _language.value = normalized
-        getPrefs(context).edit().putString(KEY_LANGUAGE, normalized).commit()
+        getPrefs(context).edit().putString(KEY_LANGUAGE, normalized).apply()
         if (com.example.audio.AudioPlaybackService.isServiceRunning) {
             com.example.audio.AudioPlaybackService.refreshLanguage(context.applicationContext)
         }

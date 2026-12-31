@@ -83,10 +83,9 @@ import com.example.data.model.formatDuration
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
-import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusFavorite
 import com.example.ui.theme.appFontFamilyFor
-import com.example.ui.theme.press3D
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -222,7 +221,6 @@ private fun AudioMiniPlayerContent(
                         )
                     } else Modifier
                 )
-                .press3D(Press3DStyle.CARD)
                 .clip(cardShape)
                 .background(theme.card)
                 .border(1.dp, theme.border, cardShape)
@@ -276,9 +274,7 @@ private fun AudioMiniPlayerContent(
 
                     IconButton(
                         onClick = onPrevious,
-                        modifier = Modifier
-                            .press3D(Press3DStyle.ICON)
-                            .testTag("audio_mini_player_previous_button")
+                        modifier = Modifier.testTag("audio_mini_player_previous_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipPrevious,
@@ -288,10 +284,7 @@ private fun AudioMiniPlayerContent(
                         )
                     }
 
-                    IconButton(
-                        onClick = onPlayPause,
-                        modifier = Modifier.press3D(Press3DStyle.ICON)
-                    ) {
+                    IconButton(onClick = onPlayPause) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (isPlaying) strings.pause else strings.play,
@@ -302,9 +295,7 @@ private fun AudioMiniPlayerContent(
 
                     IconButton(
                         onClick = onNext,
-                        modifier = Modifier
-                            .press3D(Press3DStyle.ICON)
-                            .testTag("audio_mini_player_next_button")
+                        modifier = Modifier.testTag("audio_mini_player_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipNext,
@@ -323,7 +314,6 @@ private fun AudioMiniPlayerContent(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 4.dp, end = 4.dp)
-                    .press3D(Press3DStyle.ICON)
                     .size(28.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -354,7 +344,6 @@ private fun AudioMiniPlayerContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullAudioPlayerSheet(
     audio: AudioItem,
@@ -374,15 +363,55 @@ fun FullAudioPlayerSheet(
     onOpenSleepTimer: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val posFlow = remember { MutableStateFlow(currentPositionMs) }
+    val durFlow = remember { MutableStateFlow(durationMs) }
+    posFlow.value = currentPositionMs
+    durFlow.value = durationMs
+
+    FullAudioPlayerSheet(
+        audio = audio,
+        isPlaying = isPlaying,
+        positionFlow = posFlow,
+        durationFlow = durFlow,
+        isShuffle = isShuffle,
+        isRepeat = isRepeat,
+        isFavorite = isFavorite,
+        onPlayPause = onPlayPause,
+        onSeekTo = onSeekTo,
+        onPrevious = onPrevious,
+        onNext = onNext,
+        onToggleShuffle = onToggleShuffle,
+        onToggleRepeat = onToggleRepeat,
+        onToggleFavorite = onToggleFavorite,
+        onOpenSleepTimer = onOpenSleepTimer,
+        onDismiss = onDismiss
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FullAudioPlayerSheet(
+    audio: AudioItem,
+    isPlaying: Boolean,
+    positionFlow: StateFlow<Long>,
+    durationFlow: StateFlow<Long>,
+    isShuffle: Boolean,
+    isRepeat: Boolean,
+    isFavorite: Boolean,
+    onPlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenSleepTimer: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
     val theme = LocalThemeColors.current
     val strings = LocalAppStrings.current
     val displayArtist = if (audio.formattedArtist == "Unknown Artist") strings.unknownArtist else audio.formattedArtist
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isUserScrubbing by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableFloatStateOf(0f) }
-
-    val effectivePos = if (isUserScrubbing) scrubPositionMs.toLong() else currentPositionMs
-    val effectiveDur = if (durationMs > 0) durationMs else audio.durationMs.coerceAtLeast(1000L)
 
     val rotationState = if (isPlaying) {
         val infiniteTransition = rememberInfiniteTransition(label = "vinyl_rot")
@@ -438,9 +467,7 @@ fun FullAudioPlayerSheet(
                     Box {
                         IconButton(
                             onClick = { isPlayerMenuOpen = true },
-                            modifier = Modifier
-                                .press3D(Press3DStyle.ICON)
-                                .testTag("audio_player_more_button")
+                            modifier = Modifier.testTag("audio_player_more_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
@@ -477,17 +504,12 @@ fun FullAudioPlayerSheet(
                                     isPlayerMenuOpen = false
                                     onOpenSleepTimer()
                                 },
-                                modifier = Modifier
-                                    .press3D(Press3DStyle.MENU_ITEM)
-                                    .testTag("audio_player_menu_sleep_timer")
+                                modifier = Modifier.testTag("audio_player_menu_sleep_timer")
                             )
                         }
                     }
 
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.press3D(Press3DStyle.ICON)
-                    ) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = strings.close, tint = theme.textSecondary)
                     }
                 }
@@ -559,10 +581,7 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(
-                    onClick = onToggleFavorite,
-                    modifier = Modifier.press3D(Press3DStyle.ICON)
-                ) {
+                IconButton(onClick = onToggleFavorite) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = strings.favorite,
@@ -574,38 +593,15 @@ fun FullAudioPlayerSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            AudioProgressSeekBar(
-                currentPositionMs = effectivePos,
-                durationMs = effectiveDur,
+            FullAudioSeekSection(
+                positionFlow = positionFlow,
+                durationFlow = durationFlow,
+                fallbackDurationMs = audio.durationMs,
                 activeColor = theme.primary,
                 inactiveColor = theme.primary.copy(alpha = 0.18f),
-                onScrubbingChanged = { scrubbing, posMs ->
-                    isUserScrubbing = scrubbing
-                    scrubPositionMs = posMs.toFloat()
-                },
-                onSeekTo = onSeekTo,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("audio_progress_bar")
+                textColor = theme.textSecondary,
+                onSeekTo = onSeekTo
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatDuration(effectivePos),
-                    color = theme.textSecondary,
-                    fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
-                    fontSize = 11.5.sp
-                )
-                Text(
-                    text = formatDuration(effectiveDur),
-                    color = theme.textSecondary,
-                    fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
-                    fontSize = 11.5.sp
-                )
-            }
 
             Spacer(modifier = Modifier.height(18.dp))
 
@@ -614,10 +610,7 @@ fun FullAudioPlayerSheet(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onToggleShuffle,
-                    modifier = Modifier.press3D(Press3DStyle.ICON)
-                ) {
+                IconButton(onClick = onToggleShuffle) {
                     Icon(
                         imageVector = Icons.Filled.Shuffle,
                         contentDescription = strings.shuffle,
@@ -626,10 +619,7 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(
-                    onClick = onPrevious,
-                    modifier = Modifier.press3D(Press3DStyle.ICON)
-                ) {
+                IconButton(onClick = onPrevious) {
                     Icon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = strings.previous,
@@ -641,7 +631,6 @@ fun FullAudioPlayerSheet(
                 Box(
                     modifier = Modifier
                         .size(64.dp)
-                        .press3D(Press3DStyle.PRIMARY_FAB)
                         .then(
                             if (theme.isPremiumLight) {
                                 Modifier.shadow(
@@ -665,10 +654,7 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.press3D(Press3DStyle.ICON)
-                ) {
+                IconButton(onClick = onNext) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = strings.next,
@@ -677,10 +663,7 @@ fun FullAudioPlayerSheet(
                     )
                 }
 
-                IconButton(
-                    onClick = onToggleRepeat,
-                    modifier = Modifier.press3D(Press3DStyle.ICON)
-                ) {
+                IconButton(onClick = onToggleRepeat) {
                     Icon(
                         imageVector = Icons.Filled.Repeat,
                         contentDescription = strings.repeat,
@@ -692,6 +675,58 @@ fun FullAudioPlayerSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun FullAudioSeekSection(
+    positionFlow: StateFlow<Long>,
+    durationFlow: StateFlow<Long>,
+    fallbackDurationMs: Long,
+    activeColor: Color,
+    inactiveColor: Color,
+    textColor: Color,
+    onSeekTo: (Long) -> Unit
+) {
+    val currentPositionMs by positionFlow.collectAsState()
+    val durationMs by durationFlow.collectAsState()
+    var isUserScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+
+    val effectivePos = if (isUserScrubbing) scrubPositionMs.toLong() else currentPositionMs
+    val effectiveDur = if (durationMs > 0) durationMs else fallbackDurationMs.coerceAtLeast(1000L)
+
+    AudioProgressSeekBar(
+        currentPositionMs = effectivePos,
+        durationMs = effectiveDur,
+        activeColor = activeColor,
+        inactiveColor = inactiveColor,
+        onScrubbingChanged = { scrubbing, posMs ->
+            isUserScrubbing = scrubbing
+            scrubPositionMs = posMs.toFloat()
+        },
+        onSeekTo = onSeekTo,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("audio_progress_bar")
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = formatDuration(effectivePos),
+            color = textColor,
+            fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
+            fontSize = 11.5.sp
+        )
+        Text(
+            text = formatDuration(effectiveDur),
+            color = textColor,
+            fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
+            fontSize = 11.5.sp
+        )
     }
 }
 

@@ -176,9 +176,7 @@ fun AudioInformationDialog(
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .press3D(Press3DStyle.BUTTON)
-                            .testTag("audio_info_close_button")
+                        modifier = Modifier.testTag("audio_info_close_button")
                     ) {
                         Text(
                             text = strings.closeCaps,
