@@ -149,6 +149,9 @@ fun PlayerControlsOverlay(
     showScreenshotButton: Boolean = true,
     isCapturingScreenshot: Boolean = false,
     onTakeScreenshot: () -> Unit = {},
+    showEqualizerButton: Boolean = true,
+    isEqualizerActive: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
     seekPreviewThumbnailProvider: SeekPreviewThumbnailProvider? = null,
     seekPreviewAspectRatio: Float = 16f / 9f,
     onScrubStateChanged: (Boolean) -> Unit = {},
@@ -410,7 +413,7 @@ fun PlayerControlsOverlay(
                         IconButton(
                             onClick = onToggleLock,
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
                                 .press3D(Press3DStyle.ICON)
                                 .testTag("player_lock_button")
                         ) {
@@ -426,7 +429,7 @@ fun PlayerControlsOverlay(
                         IconButton(
                             onClick = onToggleBackgroundPlay,
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
                                 .press3D(Press3DStyle.ICON)
                                 .testTag("player_background_play_button")
                         ) {
@@ -610,30 +613,57 @@ fun PlayerControlsOverlay(
                     }
                 }
 
-                // RIGHT-SIDE ONE-TAP SCREENSHOT BUTTON (centered vertically in the right margin)
-                if (showScreenshotButton) {
-                    IconButton(
-                        onClick = onTakeScreenshot,
-                        enabled = !isCapturingScreenshot,
+                // RIGHT-SIDE CONTROLS: Screenshot (upper) & Equalizer (lower)
+                // Mirrors left-side Lock / Headphone vertical alignment, 48dp targets, and 6dp spacing in both 9:16 & 16:9
+                if (showScreenshotButton || showEqualizerButton) {
+                    Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .size(48.dp)
-                            .press3D(Press3DStyle.ICON, enabled = !isCapturingScreenshot)
-                            .testTag("player_screenshot_button")
+                            .testTag("player_right_side_controls"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (isCapturingScreenshot) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_screenshot_camera),
-                                contentDescription = stringResource(R.string.take_screenshot),
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
+                        if (showScreenshotButton) {
+                            IconButton(
+                                onClick = onTakeScreenshot,
+                                enabled = !isCapturingScreenshot,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .press3D(Press3DStyle.ICON, enabled = !isCapturingScreenshot)
+                                    .testTag("player_screenshot_button")
+                            ) {
+                                if (isCapturingScreenshot) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_screenshot_camera),
+                                        contentDescription = stringResource(R.string.take_screenshot),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (showEqualizerButton) {
+                            IconButton(
+                                onClick = onOpenEqualizer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .press3D(Press3DStyle.ICON)
+                                    .testTag("player_equalizer_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_equalizer),
+                                    contentDescription = stringResource(R.string.equalizer_button_desc),
+                                    tint = if (isEqualizerActive) MixBlue else Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -700,7 +730,7 @@ fun PlayerControlsOverlay(
                             val gapAboveTrackPx = with(density) { gapAboveTrackDp.toPx() }
 
                             val previewBitmap = seekPreviewThumbnailProvider?.currentThumbnail
-                            val previewLoading = seekPreviewThumbnailProvider?.isLoading == true
+                            val previewSupported = seekPreviewThumbnailProvider?.hasPreviewSupport == true
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -755,13 +785,7 @@ fun PlayerControlsOverlay(
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                    } else if (previewLoading) {
-                                        CircularProgressIndicator(
-                                            color = MixBlue,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else {
+                                    } else if (!previewSupported) {
                                         Icon(
                                             imageVector = Icons.Filled.PlayArrow,
                                             contentDescription = null,

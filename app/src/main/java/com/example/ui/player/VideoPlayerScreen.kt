@@ -118,10 +118,16 @@ import com.example.playback.SubtitleDocument
 import com.example.playback.SubtitleParser
 import com.example.playback.SubtitleStyleConfig
 import com.example.playback.SubtitleTrackOption
+import com.example.playback.AudioEqPreset
+import com.example.playback.AudioEqualizerState
 import com.example.playback.BackgroundVideoCallbacks
+import com.example.playback.CustomEqualizerPresetStore
+import com.example.playback.StereoBalanceAudioProcessor
 import com.example.playback.VideoBackgroundPlaybackService
 import com.example.playback.VideoEngineBackend
 import com.example.playback.VideoEngineCoordinator
+import com.example.playback.VideoEqPreset
+import com.example.playback.VideoEqualizerState
 import org.videolan.libvlc.util.VLCVideoLayout
 import com.example.ui.components.VideoSleepTimerPanel
 import com.example.ui.language.LocalAppStrings
@@ -355,9 +361,19 @@ fun VideoPlayerScreen(
     var showSleepTimerPanel by remember { mutableStateOf(false) }
     var showVideoInfoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showEqualizerDialog by remember { mutableStateOf(false) }
+    var videoEqState by remember { mutableStateOf(VideoEqualizerState()) }
+    var audioEqState by remember { mutableStateOf(AudioEqualizerState.forPreset(currentEqualizerPreset)) }
+    var customVideoPresets by remember(context) {
+        mutableStateOf(CustomEqualizerPresetStore.loadVideoPresets(context))
+    }
+    var customAudioPresets by remember(context) {
+        mutableStateOf(CustomEqualizerPresetStore.loadAudioPresets(context))
+    }
+    val stereoBalanceProcessor = remember { StereoBalanceAudioProcessor() }
     val isAnyPrimaryOverlayOpen = showSpeedSelector || showMoreOptionsSheet || showPlaylistSheet ||
         showTrimmerDialog || showVideoInfoDialog || showDeleteConfirmation ||
-        showSubtitleSettingsPanel || showSleepTimerPanel
+        showSubtitleSettingsPanel || showSleepTimerPanel || showEqualizerDialog
 
     // Resolve real filename hint carrying the true container extension (MediaStore TITLE strips extensions!)
     val currentFileNameHint = remember(currentVideo.uri, currentVideo.displayName, currentVideo.path, currentVideo.title) {
@@ -397,14 +413,15 @@ fun VideoPlayerScreen(
     }
 
     // Create ExoPlayer with MixVideoPlayerEngine: HW-preferred MediaCodec, widest Media3 extractors,
-    // adaptive streaming buffers, and clean HW -> ALT -> SW -> LibVLC FFmpeg handoff.
+    // adaptive streaming buffers, real-time stereo balance processor, and clean HW -> ALT -> SW -> LibVLC FFmpeg handoff.
     val exoPlayer = remember(context, decoderRebuildKey) {
         MixVideoPlayerEngine.buildVideoPlayer(
             context = context,
             mode = activeDecoderMode,
             excludedDecoderNames = fallbackController.excludedDecoderNames,
             audioAttributes = movieAudioAttributes,
-            enableSubtitles = com.example.data.preferences.AppPreferences.subtitlesEnabled.value
+            enableSubtitles = com.example.data.preferences.AppPreferences.subtitlesEnabled.value,
+            stereoBalanceProcessor = stereoBalanceProcessor
         ).apply {
             setPlaybackSpeed(if (isHoldSpeedActive) 2.0f else playbackSpeed)
             repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -524,14 +541,21 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Real-time Audio Equalizer updates (Media3 audio session)
-    LaunchedEffect(currentEqualizerPreset, exoPlayer, isUsingLibVlc) {
+    // Real-time 10-band Audio Equalizer & stereo L/R balance updates (never interrupts playback)
+    LaunchedEffect(audioEqState, exoPlayer, isUsingLibVlc) {
+        stereoBalanceProcessor.setBalance(audioEqState.balance)
         if (!isUsingLibVlc) {
             val sid = exoPlayer.audioSessionId
             if (sid != C.AUDIO_SESSION_ID_UNSET && sid > 0) {
-                com.example.audio.EqualizerManager.attachAudioSession(sid, currentEqualizerPreset)
+                com.example.audio.EqualizerManager.attachAudioSessionWithState(sid, audioEqState)
             }
         }
+    }
+
+    // Real-time GPU Video Equalizer updates (Brightness, Contrast, Saturation, Hue, Sharpness)
+    LaunchedEffect(videoEqState, activePlayerView, activeVlcLayout, isUsingLibVlc) {
+        val targetView: android.view.View? = if (isUsingLibVlc) activeVlcLayout else activePlayerView
+        VideoEqualizerRenderer.applyToPlayerView(targetView, videoEqState)
     }
 
     // Real ExoPlayer audio & embedded subtitle tracks listener
@@ -1868,7 +1892,7 @@ fun VideoPlayerScreen(
                     }
                     val sessionId = exoPlayer.audioSessionId
                     if (sessionId != C.AUDIO_SESSION_ID_UNSET) {
-                        com.example.audio.EqualizerManager.attachAudioSession(sessionId, currentEqualizerPreset)
+                        com.example.audio.EqualizerManager.attachAudioSessionWithState(sessionId, audioEqState)
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
                     seekCoordinator.reset()
@@ -1959,10 +1983,12 @@ fun VideoPlayerScreen(
             }
 
         if (!isUsingLibVlc) {
-            // Primary Engine: AndroidX Media3 ExoPlayer View
+            // Primary Engine: AndroidX Media3 ExoPlayer View backed by TextureView for GPU Video Equalizer
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    val inflated = android.view.LayoutInflater.from(ctx)
+                        .inflate(com.example.R.layout.mix_player_texture_view, null, false) as PlayerView
+                    inflated.apply {
                         player = if (isInBackgroundAudioMode) null else exoPlayer
                         useController = false
                         keepScreenOn = true
@@ -1975,6 +2001,7 @@ fun VideoPlayerScreen(
                         )
                         this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         activePlayerView = this
+                        VideoEqualizerRenderer.applyToPlayerView(this, videoEqState)
                     }
                 },
                 update = { playerView ->
@@ -1998,8 +2025,10 @@ fun VideoPlayerScreen(
                     if (playerView.resizeMode != targetResize) {
                         playerView.resizeMode = targetResize
                     }
+                    VideoEqualizerRenderer.applyToPlayerView(playerView, videoEqState)
                 },
-                onRelease = {
+                onRelease = { view ->
+                    VideoEqualizerRenderer.clearEffects(view)
                     activePlayerView = null
                 },
                 modifier = surfaceModifier
@@ -2240,6 +2269,12 @@ fun VideoPlayerScreen(
             showScreenshotButton = true,
             isCapturingScreenshot = isCapturingScreenshot,
             onTakeScreenshot = onTakeScreenshotClick,
+            showEqualizerButton = true,
+            isEqualizerActive = !videoEqState.isDefault || !audioEqState.isDefault,
+            onOpenEqualizer = {
+                controlsInteractionTick++
+                showEqualizerDialog = true
+            },
             seekPreviewThumbnailProvider = seekPreviewProvider,
             seekPreviewAspectRatio = seekPreviewAspectRatio,
             onPlayPause = {
@@ -2360,6 +2395,7 @@ fun VideoPlayerScreen(
                     showSubtitleSettingsPanel = false
                     showSleepTimerPanel = false
                     showVideoInfoDialog = false
+                    showEqualizerDialog = false
                     val params = buildPipParamsNow()
                     if (params != null) {
                         try {
@@ -2959,6 +2995,60 @@ fun VideoPlayerScreen(
                         playSelectedVideo(selected)
                     },
                     onDismiss = { showPlaylistSheet = false }
+                )
+            }
+
+            if (showEqualizerDialog) {
+                PlayerEqualizerDialog(
+                    videoState = videoEqState,
+                    audioState = audioEqState,
+                    customVideoPresets = customVideoPresets,
+                    customAudioPresets = customAudioPresets,
+                    onVideoStateChange = { updated -> videoEqState = updated },
+                    onAudioStateChange = { updated -> audioEqState = updated },
+                    onResetVideo = { videoEqState = VideoEqualizerState() },
+                    onResetAudio = { audioEqState = AudioEqualizerState.forPreset(com.example.data.preferences.AppPreferences.DEFAULT_EQUALIZER) },
+                    onSaveVideoPreset = { presetName ->
+                        customVideoPresets = CustomEqualizerPresetStore.saveVideoPreset(context, presetName, videoEqState)
+                        videoEqState = videoEqState.copy(presetName = presetName)
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.equalizer_preset_saved),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDeleteVideoPreset = { presetName ->
+                        customVideoPresets = CustomEqualizerPresetStore.deleteVideoPreset(context, presetName)
+                        if (videoEqState.presetName.equals(presetName, ignoreCase = true)) {
+                            videoEqState = videoEqState.copy(presetName = VideoEqualizerState.CUSTOM_PRESET_NAME)
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.equalizer_preset_deleted),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onSaveAudioPreset = { presetName ->
+                        customAudioPresets = CustomEqualizerPresetStore.saveAudioPreset(context, presetName, audioEqState)
+                        audioEqState = audioEqState.copy(presetName = presetName)
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.equalizer_preset_saved),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDeleteAudioPreset = { presetName ->
+                        customAudioPresets = CustomEqualizerPresetStore.deleteAudioPreset(context, presetName)
+                        if (audioEqState.presetName.equals(presetName, ignoreCase = true)) {
+                            audioEqState = audioEqState.copy(presetName = AudioEqualizerState.CUSTOM_PRESET_NAME)
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.equalizer_preset_deleted),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDismiss = { showEqualizerDialog = false }
                 )
             }
         }

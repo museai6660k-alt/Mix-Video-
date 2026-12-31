@@ -84,6 +84,38 @@ class SmartPreviewSeekAndScreenshotTest {
     }
 
     @Test
+    fun `prewarm schedule covers full timeline progressively and finds nearest cached frame`() {
+        // Zero duration yields single safe start frame
+        assertEquals(listOf(0L), SeekPreviewMath.buildPrewarmTimestamps(0L))
+
+        // Long 52m 47s video (matching reported case) produces deduplicated progressive coverage
+        val longDurationMs = (52 * 60 + 47) * 1_000L
+        val longSchedule = SeekPreviewMath.buildPrewarmTimestamps(longDurationMs)
+        assertTrue("Schedule should be unique", longSchedule.size == longSchedule.toSet().size)
+        assertTrue("Schedule should span comfortably under 48 frames", longSchedule.size in 40..48)
+        // First 8 entries must already span from 0% to 100% of the timeline
+        val firstPass = longSchedule.take(8)
+        assertEquals(0L, firstPass.first())
+        assertTrue("First pass end should be near total duration", firstPass.last() >= longDurationMs - 5_000L)
+        assertTrue("First pass should include middle range", firstPass.any { it in (longDurationMs / 3)..(longDurationMs * 2 / 3) })
+
+        // Short 10s video deduplicates tightly without redundant buckets
+        val shortSchedule = SeekPreviewMath.buildPrewarmTimestamps(10_000L)
+        assertTrue("Short video schedule must deduplicate to <= 11 1s buckets", shortSchedule.size <= 11)
+        assertEquals(0L, shortSchedule.first())
+        assertEquals(10_000L, shortSchedule.maxOrNull())
+
+        // Nearest cached bucket instant lookup
+        assertNull(SeekPreviewMath.findNearestCachedBucket(15_000L, emptySet()))
+        val cached = setOf(0L, 60_000L, 120_000L, 180_000L)
+        assertEquals(60_000L, SeekPreviewMath.findNearestCachedBucket(60_000L, cached))
+        assertEquals(60_000L, SeekPreviewMath.findNearestCachedBucket(80_000L, cached))
+        assertEquals(120_000L, SeekPreviewMath.findNearestCachedBucket(105_000L, cached))
+        // Tie prefers earlier timestamp
+        assertEquals(60_000L, SeekPreviewMath.findNearestCachedBucket(90_000L, cached))
+    }
+
+    @Test
     fun `screenshot helper preserves aspect ratio and caps extreme sizes`() {
         assertEquals(1920 to 1080, VideoScreenshotHelper.resolveScreenshotDimensions(1920, 1080, 800, 400))
         assertEquals(1080 to 1920, VideoScreenshotHelper.resolveScreenshotDimensions(1080, 1920, 400, 800))
@@ -141,6 +173,9 @@ class SmartPreviewSeekAndScreenshotTest {
         val shotBounds = composeRule.onNodeWithTag("player_screenshot_button")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
+        val eqBounds = composeRule.onNodeWithTag("player_equalizer_button")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
         val nextBounds = composeRule.onNodeWithTag("player_next_button")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
@@ -148,13 +183,15 @@ class SmartPreviewSeekAndScreenshotTest {
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
 
+        val rightGroupCenterY = (shotBounds.top.value + eqBounds.bottom.value) / 2f
+        val lockCenterY = (lockBounds.top.value + lockBounds.bottom.value) / 2f
         val shotCenterY = (shotBounds.top.value + shotBounds.bottom.value) / 2f
-        val lockGroupCenterY = (lockBounds.top.value + lockBounds.bottom.value) / 2f
-        assertTrue("Screenshot button must be vertically centered near 390dp (got $shotCenterY)", abs(shotCenterY - 390f) <= 2f)
+        assertTrue("Right side group must be vertically centered near 390dp (got $rightGroupCenterY)", abs(rightGroupCenterY - 390f) <= 2f)
+        assertTrue("Screenshot button must align vertically with Lock button", abs(shotCenterY - lockCenterY) <= 1.5f)
         assertTrue("Screenshot button must sit cleanly to the right of Next button", shotBounds.left.value >= nextBounds.right.value - 0.5f)
         assertTrue("Screenshot button must be right-aligned on the margin", shotBounds.right.value >= 336f)
         assertTrue("Screenshot button must keep >=48dp touch target", (shotBounds.right.value - shotBounds.left.value) >= 47.5f)
-        assertTrue("Lock button remains positioned on the left", lockBounds.left.value <= 24f && lockGroupCenterY < 410f)
+        assertTrue("Lock button remains positioned on the left", lockBounds.left.value <= 24f && lockCenterY < 410f)
 
         composeRule.onNodeWithTag("player_screenshot_button").performClick()
         assertEquals(1, screenshotTaps)
@@ -203,12 +240,21 @@ class SmartPreviewSeekAndScreenshotTest {
         val shotBounds = composeRule.onNodeWithTag("player_screenshot_button")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
+        val eqBounds = composeRule.onNodeWithTag("player_equalizer_button")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val lockBounds = composeRule.onNodeWithTag("player_lock_button")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
         val nextBounds = composeRule.onNodeWithTag("player_next_button")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
 
+        val rightGroupCenterY = (shotBounds.top.value + eqBounds.bottom.value) / 2f
         val shotCenterY = (shotBounds.top.value + shotBounds.bottom.value) / 2f
-        assertTrue("Landscape screenshot button must be vertically centered near 180dp (got $shotCenterY)", abs(shotCenterY - 180f) <= 2f)
+        val lockCenterY = (lockBounds.top.value + lockBounds.bottom.value) / 2f
+        assertTrue("Landscape right side group must be vertically centered near 180dp (got $rightGroupCenterY)", abs(rightGroupCenterY - 180f) <= 2f)
+        assertTrue("Landscape Screenshot button must align vertically with Lock button", abs(shotCenterY - lockCenterY) <= 1.5f)
         assertTrue("Landscape screenshot button must be far right of Next button", shotBounds.left.value > nextBounds.right.value + 100f)
         assertTrue("Landscape screenshot button must sit on right black margin", shotBounds.right.value >= 756f)
 

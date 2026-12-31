@@ -73,8 +73,8 @@ class LanguageSettingsFunctionalityTest {
 
     @Test
     fun `version remains unchanged at 20_9_34`() {
-        assertEquals("20.9.40", BuildConfig.VERSION_NAME)
-        assertEquals(200940, BuildConfig.VERSION_CODE)
+        assertEquals("20.9.41", BuildConfig.VERSION_NAME)
+        assertEquals(200941, BuildConfig.VERSION_CODE)
     }
 
     @Test

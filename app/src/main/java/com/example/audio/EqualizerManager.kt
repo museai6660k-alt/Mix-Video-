@@ -4,6 +4,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.util.Log
 import com.example.data.preferences.AppPreferences
+import com.example.playback.AudioEqualizerState
 
 object EqualizerManager {
     private const val TAG = "EqualizerManager"
@@ -12,6 +13,7 @@ object EqualizerManager {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var currentPreset: String = AppPreferences.DEFAULT_EQUALIZER
+    private var lastAppliedTenBandState: AudioEqualizerState? = null
 
     fun currentPresetName(): String = currentPreset
 
@@ -39,6 +41,94 @@ object EqualizerManager {
             com.example.security.SafeLog.d(TAG, "Attached Equalizer & BassBoost to audio session (preset: $preset)")
         } catch (e: Exception) {
             com.example.security.SafeLog.w(TAG, "Equalizer/BassBoost hardware attachment warning", e)
+        }
+    }
+
+    /**
+     * Attaches (or reuses) hardware Equalizer & BassBoost on [sessionId] and applies
+     * the real-time 10-band [AudioEqualizerState] with safe headroom clamping.
+     */
+    @Synchronized
+    fun attachAudioSessionWithState(sessionId: Int, state: AudioEqualizerState) {
+        if (sessionId <= 0) return
+        lastAppliedTenBandState = state.clamped()
+        currentPreset = state.presetName
+
+        if (currentSessionId == sessionId && equalizer != null) {
+            applyTenBandState(state)
+            return
+        }
+
+        release()
+        currentSessionId = sessionId
+        lastAppliedTenBandState = state.clamped()
+
+        try {
+            equalizer = Equalizer(0, sessionId)
+            bassBoost = BassBoost(0, sessionId)
+            applyTenBandState(state)
+            com.example.security.SafeLog.d(TAG, "Attached 10-band Equalizer to audio session (preset: ${state.presetName})")
+        } catch (e: Exception) {
+            com.example.security.SafeLog.w(TAG, "10-band Equalizer hardware attachment warning", e)
+        }
+    }
+
+    /**
+     * Applies a real-time 10-band [AudioEqualizerState] (bands + treble + bass boost)
+     * onto the attached hardware Equalizer & BassBoost without interrupting playback.
+     * Bypasses DSP cleanly when flat to save CPU/battery and eliminate idle noise.
+     */
+    @Synchronized
+    fun applyTenBandState(state: AudioEqualizerState) {
+        val safe = state.clamped()
+        lastAppliedTenBandState = safe
+        currentPreset = safe.presetName
+
+        val eq = equalizer ?: return
+        val bb = bassBoost
+
+        try {
+            val numBands = eq.numberOfBands.toInt()
+            if (numBands <= 0) return
+            val range = eq.bandLevelRange
+            val minRange = range[0]
+            val maxRange = range[1]
+
+            val centerFreqs = IntArray(numBands) { idx ->
+                runCatching { eq.getCenterFreq(idx.toShort()) }.getOrDefault(1_000_000)
+            }
+            val mappedLevels = safe.mapToHardwareBands(
+                centerFreqsMilliHz = centerFreqs,
+                minBandLevelMb = minRange,
+                maxBandLevelMb = maxRange
+            )
+
+            val allBandsFlat = mappedLevels.all { it.toInt() == 0 }
+            if (allBandsFlat) {
+                for (i in 0 until numBands) {
+                    eq.setBandLevel(i.toShort(), 0)
+                }
+                eq.enabled = false
+            } else {
+                eq.enabled = true
+                for (i in 0 until numBands) {
+                    eq.setBandLevel(i.toShort(), mappedLevels[i])
+                }
+            }
+
+            bb?.let {
+                if (safe.bassBoost <= 0) {
+                    if (it.strengthSupported) it.setStrength(0)
+                    it.enabled = false
+                } else {
+                    it.enabled = true
+                    if (it.strengthSupported) {
+                        it.setStrength(safe.bassBoost.coerceIn(0, 1000).toShort())
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            com.example.security.SafeLog.w(TAG, "Failed applying 10-band equalizer state", e)
         }
     }
 
@@ -170,5 +260,6 @@ object EqualizerManager {
         }
         bassBoost = null
         currentSessionId = 0
+        lastAppliedTenBandState = null
     }
 }

@@ -106,13 +106,19 @@ import com.example.playback.SubtitleDocument
 import com.example.playback.SubtitleParser
 import com.example.playback.SubtitleStyleConfig
 import com.example.playback.SubtitleTrackOption
+import com.example.playback.AudioEqualizerState
+import com.example.playback.CustomEqualizerPresetStore
+import com.example.playback.StereoBalanceAudioProcessor
 import com.example.playback.VideoEngineBackend
 import com.example.playback.VideoEngineCoordinator
+import com.example.playback.VideoEqualizerState
 import com.example.security.VaultMediaItem
 import com.example.ui.components.VideoInformationDialog
 import com.example.ui.components.VideoSleepTimerPanel
 import com.example.ui.language.LocalAppStrings
 import com.example.ui.player.ABRepeatState
+import com.example.ui.player.PlayerEqualizerDialog
+import com.example.ui.player.VideoEqualizerRenderer
 import com.example.ui.player.AutoHideZoomIndicator
 import com.example.ui.player.AudioTrackItem
 import com.example.ui.player.AudioTrackSelectionDialog
@@ -318,6 +324,20 @@ internal fun VaultVideoPlayerDialog(
     var showSubtitleSettingsPanel by remember { mutableStateOf(false) }
     var showSleepTimerPanel by remember { mutableStateOf(false) }
     var showVideoInfoDialog by remember { mutableStateOf(false) }
+    var showEqualizerDialog by remember { mutableStateOf(false) }
+    var videoEqState by remember { mutableStateOf(VideoEqualizerState()) }
+    var audioEqState by remember {
+        mutableStateOf(AudioEqualizerState.forPreset(AppPreferences.equalizerPreset.value))
+    }
+    var customVideoPresets by remember(context) {
+        mutableStateOf(CustomEqualizerPresetStore.loadVideoPresets(context))
+    }
+    var customAudioPresets by remember(context) {
+        mutableStateOf(CustomEqualizerPresetStore.loadAudioPresets(context))
+    }
+    val stereoBalanceProcessor = remember { StereoBalanceAudioProcessor() }
+    var vaultPlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var vaultVlcLayout by remember { mutableStateOf<VLCVideoLayout?>(null) }
     var audioTracks by remember(item.id, file.absolutePath) { mutableStateOf<List<AudioTrackItem>>(emptyList()) }
 
     var wasPlayingBeforeSwipe by remember { mutableStateOf(false) }
@@ -341,6 +361,7 @@ internal fun VaultVideoPlayerDialog(
         showSubtitleSettingsPanel = false
         showSleepTimerPanel = false
         showVideoInfoDialog = false
+        showEqualizerDialog = false
         playbackError = null
         controlsVisible = true
         controlsInteractionTick++
@@ -351,7 +372,8 @@ internal fun VaultVideoPlayerDialog(
             context = context,
             mode = activeMode,
             excludedDecoderNames = fallbackController.excludedDecoderNames,
-            enableSubtitles = AppPreferences.subtitlesEnabled.value
+            enableSubtitles = AppPreferences.subtitlesEnabled.value,
+            stereoBalanceProcessor = stereoBalanceProcessor
         ).apply {
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (!isUsingLibVlc) {
@@ -755,9 +777,26 @@ internal fun VaultVideoPlayerDialog(
         }
     }
 
+    // Real-time Video & Audio Equalizer updates inside Private Vault Player
+    LaunchedEffect(audioEqState, exoPlayer, isUsingLibVlc) {
+        stereoBalanceProcessor.setBalance(audioEqState.balance)
+        if (!isUsingLibVlc) {
+            val sid = exoPlayer.audioSessionId
+            if (sid != C.AUDIO_SESSION_ID_UNSET && sid > 0) {
+                com.example.audio.EqualizerManager.attachAudioSessionWithState(sid, audioEqState)
+            }
+        }
+    }
+
+    LaunchedEffect(videoEqState, vaultPlayerView, vaultVlcLayout, isUsingLibVlc) {
+        val targetView: View? = if (isUsingLibVlc) vaultVlcLayout else vaultPlayerView
+        VideoEqualizerRenderer.applyToPlayerView(targetView, videoEqState)
+    }
+
     // Auto-hide controls cleanly during playback (never hides when locked, audio mode, or any panel/dialog open)
     val isAnyVaultOverlayOpen = showSpeedSheet || showMoreSheet || showPlaylistSheet ||
-        showAudioTrackDialog || showSubtitleSettingsPanel || showSleepTimerPanel || showVideoInfoDialog
+        showAudioTrackDialog || showSubtitleSettingsPanel || showSleepTimerPanel ||
+        showVideoInfoDialog || showEqualizerDialog
     LaunchedEffect(controlsVisible, isPlaying, isLocked, isAudioMode, controlsInteractionTick, isAnyVaultOverlayOpen, isSwitchingVideo) {
         if (controlsVisible && isPlaying && !isLocked && !isAudioMode && !isAnyVaultOverlayOpen && !isSwitchingVideo) {
             delay(3500L)
@@ -946,7 +985,9 @@ internal fun VaultVideoPlayerDialog(
                 if (!isUsingLibVlc) {
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            val inflated = android.view.LayoutInflater.from(ctx)
+                                .inflate(com.example.R.layout.mix_player_texture_view, null, false) as PlayerView
+                            inflated.apply {
                                 player = exoPlayer
                                 useController = false
                                 keepScreenOn = true
@@ -960,13 +1001,21 @@ internal fun VaultVideoPlayerDialog(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
+                                vaultPlayerView = this
+                                VideoEqualizerRenderer.applyToPlayerView(this, videoEqState)
                             }
                         },
                         update = { pv ->
+                            vaultPlayerView = pv
                             if (pv.player !== exoPlayer) pv.player = exoPlayer
                             pv.useController = false
                             if (pv.resizeMode != effectiveResizeMode) pv.resizeMode = effectiveResizeMode
                             if (pv.subtitleView?.visibility != View.GONE) pv.subtitleView?.visibility = View.GONE
+                            VideoEqualizerRenderer.applyToPlayerView(pv, videoEqState)
+                        },
+                        onRelease = { pv ->
+                            VideoEqualizerRenderer.clearEffects(pv)
+                            vaultPlayerView = null
                         },
                         modifier = transformModifier
                     )
@@ -975,14 +1024,19 @@ internal fun VaultVideoPlayerDialog(
                         factory = { ctx ->
                             VLCVideoLayout(ctx).apply {
                                 keepScreenOn = true
+                                vaultVlcLayout = this
                                 vlcController?.attachVideoLayout(this)
                             }
                         },
                         update = { layout ->
+                            vaultVlcLayout = layout
                             layout.keepScreenOn = isPlaying
                             vlcController?.attachVideoLayout(layout)
+                            VideoEqualizerRenderer.applyToPlayerView(layout, videoEqState)
                         },
-                        onRelease = {
+                        onRelease = { layout ->
+                            VideoEqualizerRenderer.clearEffects(layout)
+                            vaultVlcLayout = null
                             vlcController?.detachVideoLayout()
                         },
                         modifier = transformModifier
@@ -1199,6 +1253,19 @@ internal fun VaultVideoPlayerDialog(
                 showTrimmerButton = false,
                 showPipButton = false,
                 showScreenshotButton = false,
+                showEqualizerButton = true,
+                isEqualizerActive = !videoEqState.isDefault || !audioEqState.isDefault,
+                onOpenEqualizer = {
+                    controlsInteractionTick++
+                    showSpeedSheet = false
+                    showMoreSheet = false
+                    showPlaylistSheet = false
+                    showAudioTrackDialog = false
+                    showSubtitleSettingsPanel = false
+                    showSleepTimerPanel = false
+                    showVideoInfoDialog = false
+                    showEqualizerDialog = true
+                },
                 seekPreviewThumbnailProvider = seekPreviewProvider,
                 seekPreviewAspectRatio = vaultPreviewAspectRatio,
                 onPlayPause = {
@@ -1279,6 +1346,7 @@ internal fun VaultVideoPlayerDialog(
                         showSubtitleSettingsPanel = false
                         showSleepTimerPanel = false
                         showVideoInfoDialog = false
+                        showEqualizerDialog = false
                     }
                     controlsVisible = true
                     controlsInteractionTick++
@@ -1687,6 +1755,63 @@ internal fun VaultVideoPlayerDialog(
                     },
                     onDismiss = {
                         showAudioTrackDialog = false
+                        controlsVisible = true
+                        controlsInteractionTick++
+                    }
+                )
+            }
+            if (showEqualizerDialog) {
+                PlayerEqualizerDialog(
+                    videoState = videoEqState,
+                    audioState = audioEqState,
+                    customVideoPresets = customVideoPresets,
+                    customAudioPresets = customAudioPresets,
+                    onVideoStateChange = { updated -> videoEqState = updated },
+                    onAudioStateChange = { updated -> audioEqState = updated },
+                    onResetVideo = { videoEqState = VideoEqualizerState() },
+                    onResetAudio = { audioEqState = AudioEqualizerState.forPreset(AppPreferences.DEFAULT_EQUALIZER) },
+                    onSaveVideoPreset = { presetName ->
+                        customVideoPresets = CustomEqualizerPresetStore.saveVideoPreset(context, presetName, videoEqState)
+                        videoEqState = videoEqState.copy(presetName = presetName)
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(com.example.R.string.equalizer_preset_saved),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDeleteVideoPreset = { presetName ->
+                        customVideoPresets = CustomEqualizerPresetStore.deleteVideoPreset(context, presetName)
+                        if (videoEqState.presetName.equals(presetName, ignoreCase = true)) {
+                            videoEqState = videoEqState.copy(presetName = VideoEqualizerState.CUSTOM_PRESET_NAME)
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(com.example.R.string.equalizer_preset_deleted),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onSaveAudioPreset = { presetName ->
+                        customAudioPresets = CustomEqualizerPresetStore.saveAudioPreset(context, presetName, audioEqState)
+                        audioEqState = audioEqState.copy(presetName = presetName)
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(com.example.R.string.equalizer_preset_saved),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDeleteAudioPreset = { presetName ->
+                        customAudioPresets = CustomEqualizerPresetStore.deleteAudioPreset(context, presetName)
+                        if (audioEqState.presetName.equals(presetName, ignoreCase = true)) {
+                            audioEqState = audioEqState.copy(presetName = AudioEqualizerState.CUSTOM_PRESET_NAME)
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(com.example.R.string.equalizer_preset_deleted),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onDismiss = {
+                        showEqualizerDialog = false
                         controlsVisible = true
                         controlsInteractionTick++
                     }

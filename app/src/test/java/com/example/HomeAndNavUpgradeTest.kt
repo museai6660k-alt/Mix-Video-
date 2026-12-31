@@ -446,14 +446,14 @@ class HomeAndNavUpgradeTest {
         assertEquals(NavigationTab.ME, selectedTab)
     }
 
-    // ── Part 4: Version 20.9.40 ─────────────────────────────────────────────────
+    // ── Part 4: Version 20.9.41 ─────────────────────────────────────────────────
 
     @Test
-    fun `application version is 20_9_40 and PackageInfo and About UI match`() {
-        assertEquals("20.9.40", BuildConfig.VERSION_NAME)
-        assertEquals(200940, BuildConfig.VERSION_CODE)
+    fun `application version is 20_9_41 and PackageInfo and About UI match`() {
+        assertEquals("20.9.41", BuildConfig.VERSION_NAME)
+        assertEquals(200941, BuildConfig.VERSION_CODE)
         assertEquals("com.aistudio.mixvideo.pvqjlt", BuildConfig.APPLICATION_ID)
-        assertTrue(getAppStrings("English (US)").versionInfo.contains("20.9.40"))
+        assertTrue(getAppStrings("English (US)").versionInfo.contains("20.9.41"))
 
         composeTestRule.setContent {
             MixVideoTheme(themeName = AppPreferences.THEME_SYSTEM_DEFAULT, isSystemDark = false) {
@@ -467,13 +467,13 @@ class HomeAndNavUpgradeTest {
         composeTestRule.onNodeWithText("About Mix Video", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("20.9.40", substring = true, useUnmergedTree = true)
+        composeTestRule.onNodeWithText("20.9.41", substring = true, useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("About Mix Video", useUnmergedTree = true)
             .performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Version 20.9.40", useUnmergedTree = true)
+        composeTestRule.onNodeWithText("Version 20.9.41", useUnmergedTree = true)
             .assertIsDisplayed()
     }
 }

@@ -32,8 +32,8 @@ class ZoomIndicatorAutoHideTest {
     @Test
     fun versionMetadata_isUpdatedTo20_9_33_withSamePackageName() {
         assertEquals("com.aistudio.mixvideo.pvqjlt", BuildConfig.APPLICATION_ID)
-        assertEquals("20.9.40", BuildConfig.VERSION_NAME)
-        assertEquals(200940, BuildConfig.VERSION_CODE)
+        assertEquals("20.9.41", BuildConfig.VERSION_NAME)
+        assertEquals(200941, BuildConfig.VERSION_CODE)
         assertEquals(2500L, DEFAULT_ZOOM_INDICATOR_HIDE_DELAY_MS)
     }
 

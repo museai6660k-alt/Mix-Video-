@@ -20,8 +20,8 @@ android {
     applicationId = "com.aistudio.mixvideo.pvqjlt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 200940
-    versionName = "20.9.40"
+    versionCode = 200941
+    versionName = "20.9.41"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {

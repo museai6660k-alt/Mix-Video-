@@ -50,8 +50,8 @@ class PrivateFolderFontScalingTest {
 
     @Test
     fun versionRemains20_9_40() {
-        assertEquals("20.9.40", BuildConfig.VERSION_NAME)
-        assertEquals(200940, BuildConfig.VERSION_CODE)
+        assertEquals("20.9.41", BuildConfig.VERSION_NAME)
+        assertEquals(200941, BuildConfig.VERSION_CODE)
     }
 
     private fun renderVaultWithFontScale(scale: Float) {

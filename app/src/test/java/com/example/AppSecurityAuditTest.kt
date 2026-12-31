@@ -251,8 +251,8 @@ class AppSecurityAuditTest {
     fun `manifest disables backup and cleartext keeps service and provider non-exported and minimizes permissions`() {
         val appInfo = context.applicationInfo
         assertEquals("com.aistudio.mixvideo.pvqjlt", BuildConfig.APPLICATION_ID)
-        assertEquals("20.9.40", BuildConfig.VERSION_NAME)
-        assertEquals(200940, BuildConfig.VERSION_CODE)
+        assertEquals("20.9.41", BuildConfig.VERSION_NAME)
+        assertEquals(200941, BuildConfig.VERSION_CODE)
 
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,

@@ -15,6 +15,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -477,13 +479,31 @@ object MixVideoPlayerEngine {
     fun buildRenderersFactory(
         context: Context,
         mode: DecoderPlaybackMode,
-        excludedDecoderNames: Set<String> = emptySet()
+        excludedDecoderNames: Set<String> = emptySet(),
+        stereoBalanceProcessor: StereoBalanceAudioProcessor? = null
     ): DefaultRenderersFactory {
         val extMode = when (mode) {
             DecoderPlaybackMode.SOFTWARE_DECODER_PREFERRED -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
-        return DefaultRenderersFactory(context)
+        val factory = if (stereoBalanceProcessor != null) {
+            object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink {
+                    return DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(arrayOf(stereoBalanceProcessor))
+                        .build()
+                }
+            }
+        } else {
+            DefaultRenderersFactory(context)
+        }
+        return factory
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(buildCodecSelector(mode, excludedDecoderNames))
@@ -494,7 +514,8 @@ object MixVideoPlayerEngine {
         mode: DecoderPlaybackMode = DecoderPlaybackMode.HARDWARE_PREFERRED,
         excludedDecoderNames: Set<String> = emptySet(),
         audioAttributes: AudioAttributes? = null,
-        enableSubtitles: Boolean = true
+        enableSubtitles: Boolean = true,
+        stereoBalanceProcessor: StereoBalanceAudioProcessor? = null
     ): ExoPlayer {
         val attrs = audioAttributes ?: AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -502,7 +523,7 @@ object MixVideoPlayerEngine {
             .build()
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context, buildExtractorsFactory())
-        val renderersFactory = buildRenderersFactory(context, mode, excludedDecoderNames)
+        val renderersFactory = buildRenderersFactory(context, mode, excludedDecoderNames, stereoBalanceProcessor)
         val loadControl = buildLoadControl(context, audioOnly = false)
 
         return ExoPlayer.Builder(context, renderersFactory)
