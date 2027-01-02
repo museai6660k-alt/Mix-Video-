@@ -57,6 +57,20 @@ class AudioPlaybackService : Service() {
     private var currentPositionMs: Long = 0L
     private var durationMs: Long = 0L
     private var currentArtwork: Bitmap? = null
+    private var lastMetadataKey: String? = null
+    private var lastDisplayIconSource: Bitmap? = null
+    private var lastDisplayIcon: Bitmap? = null
+    private var cachedContentPendingIntent: PendingIntent? = null
+    private var cachedPrevPendingIntent: PendingIntent? = null
+    private var cachedPlayPendingIntent: PendingIntent? = null
+    private var cachedPausePendingIntent: PendingIntent? = null
+    private var cachedNextPendingIntent: PendingIntent? = null
+    private var cachedStopPendingIntent: PendingIntent? = null
+    private var cachedDismissedPendingIntent: PendingIntent? = null
+    internal var metadataPushCount: Int = 0
+        private set
+    internal var notificationPostCount: Int = 0
+        private set
     internal var isForegroundActive: Boolean = false
         private set
     private var noisyReceiverRegistered: Boolean = false
@@ -94,6 +108,7 @@ class AudioPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
+        com.example.data.preferences.AppPreferences.init(this)
         createNotificationChannel()
         initMediaSession()
         initWakeLock()
@@ -360,8 +375,28 @@ class AudioPlaybackService : Service() {
             }
             ACTION_REFRESH_LANGUAGE -> {
                 com.example.data.preferences.AppPreferences.init(this)
+                lastMetadataKey = null
                 createNotificationChannel()
                 restoreActiveMediaControls()
+                return if (currentAudio != null || isPlaying || isTransitioning) START_STICKY else START_NOT_STICKY
+            }
+            ACTION_SYNC_POSITION -> {
+                val pos = intent.getLongExtra(EXTRA_POSITION, currentPositionMs).coerceAtLeast(0L)
+                val dur = intent.getLongExtra(EXTRA_DURATION, durationMs).coerceAtLeast(0L)
+                currentPositionMs = pos
+                if (dur > 0L) durationMs = dur
+                val activeAudio = currentAudio
+                if (activeAudio != null) {
+                    updateMediaSessionState(
+                        audio = activeAudio,
+                        playing = isPlaying,
+                        pos = currentPositionMs,
+                        duration = durationMs,
+                        artwork = currentArtwork,
+                        transitioning = isTransitioning,
+                        forceMetadata = false
+                    )
+                }
                 return if (currentAudio != null || isPlaying || isTransitioning) START_STICKY else START_NOT_STICKY
             }
             ACTION_UPDATE, null -> {
@@ -482,14 +517,17 @@ class AudioPlaybackService : Service() {
             } else {
                 0
             }
+            val wasForeground = isForegroundActive
             try {
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
                 isForegroundActive = true
+                notificationPostCount++
             } catch (_: Exception) {
                 notifyIfPermitted(notification)
             }
-            // Also refresh notification manager so SystemUI receives updated metadata immediately
-            if (isForegroundActive) {
+            // Only fall back to manager.notify when updating an already-active foreground service
+            // wasn't needed; startForeground itself already posts the notification atomically.
+            if (!wasForeground && !isForegroundActive) {
                 notifyIfPermitted(notification)
             }
         } else {
@@ -522,7 +560,26 @@ class AudioPlaybackService : Service() {
             if (!granted) return
         }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        runCatching {
+            manager.notify(NOTIFICATION_ID, notification)
+            notificationPostCount++
+        }
+    }
+
+    private fun resolveDisplayIcon(artwork: Bitmap): Bitmap {
+        if (lastDisplayIconSource === artwork) {
+            lastDisplayIcon?.takeIf { !it.isRecycled }?.let { return it }
+        }
+        val icon = if (artwork.width > DISPLAY_ICON_SIZE_PX || artwork.height > DISPLAY_ICON_SIZE_PX) {
+            runCatching {
+                Bitmap.createScaledBitmap(artwork, DISPLAY_ICON_SIZE_PX, DISPLAY_ICON_SIZE_PX, true)
+            }.getOrDefault(artwork)
+        } else {
+            artwork
+        }
+        lastDisplayIconSource = artwork
+        lastDisplayIcon = icon
+        return icon
     }
 
     internal fun updateMediaSessionState(
@@ -531,7 +588,8 @@ class AudioPlaybackService : Service() {
         pos: Long,
         duration: Long,
         artwork: Bitmap?,
-        transitioning: Boolean = false
+        transitioning: Boolean = false,
+        forceMetadata: Boolean = false
     ) {
         val session = mediaSession ?: return
 
@@ -542,7 +600,6 @@ class AudioPlaybackService : Service() {
         }
         val speed = if (playing) 1.0f else 0.0f
         val safePos = pos.coerceAtLeast(0L)
-        com.example.data.preferences.AppPreferences.init(this)
         val strings = com.example.ui.language.getAppStrings(com.example.data.preferences.AppPreferences.language.value)
         val stopCustomAction = PlaybackState.CustomAction.Builder(
             ACTION_STOP,
@@ -568,6 +625,13 @@ class AudioPlaybackService : Service() {
 
         val artist = localizedArtist(audio.artist, strings)
         val album = AudioArtworkLoader.normalizeAlbum(audio.album)
+        val safeDuration = duration.coerceAtLeast(0L)
+        val artworkId = artwork?.takeIf { !it.isRecycled }?.let { System.identityHashCode(it) } ?: 0
+        val metadataKey = "${audio.uri}|${audio.id}|${audio.title}|$artist|$album|$safeDuration|$artworkId"
+
+        if (!forceMetadata && metadataKey == lastMetadataKey && lastMetadata != null) {
+            return
+        }
 
         val metadataBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, audio.uri.ifBlank { audio.id.toString() })
@@ -575,7 +639,7 @@ class AudioPlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, audio.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, duration.coerceAtLeast(0L))
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, safeDuration)
 
         if (album.isNotEmpty()) {
             metadataBuilder.putString(MediaMetadata.METADATA_KEY_ALBUM, album)
@@ -585,12 +649,36 @@ class AudioPlaybackService : Service() {
         if (artwork != null && !artwork.isRecycled) {
             metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
             metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
-            metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
+            metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, resolveDisplayIcon(artwork))
         }
 
         val builtMetadata = metadataBuilder.build()
         lastMetadata = builtMetadata
+        lastMetadataKey = metadataKey
+        metadataPushCount++
         session.setMetadata(builtMetadata)
+    }
+
+    private fun getOrCreateContentPendingIntent(): PendingIntent {
+        cachedContentPendingIntent?.let { return it }
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            REQUEST_CONTENT,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        ).also { cachedContentPendingIntent = it }
+    }
+
+    private fun getOrCreateServicePendingIntent(requestCode: Int, actionName: String): PendingIntent {
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, AudioPlaybackService::class.java).apply { action = actionName },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     internal fun buildMediaNotification(
@@ -599,55 +687,28 @@ class AudioPlaybackService : Service() {
         artwork: Bitmap?,
         transitioning: Boolean = false
     ): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            this,
-            REQUEST_CONTENT,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val prevPendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_PREVIOUS,
-            Intent(this, AudioPlaybackService::class.java).apply { action = ACTION_PREVIOUS },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val contentPendingIntent = getOrCreateContentPendingIntent()
+        val prevPendingIntent = cachedPrevPendingIntent
+            ?: getOrCreateServicePendingIntent(REQUEST_PREVIOUS, ACTION_PREVIOUS).also { cachedPrevPendingIntent = it }
 
         val showPauseAction = playing || transitioning
-        val playPausePendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_PLAY_PAUSE,
-            Intent(this, AudioPlaybackService::class.java).apply {
-                action = if (showPauseAction) ACTION_PAUSE else ACTION_PLAY
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val playPausePendingIntent = if (showPauseAction) {
+            cachedPausePendingIntent
+                ?: getOrCreateServicePendingIntent(REQUEST_PAUSE, ACTION_PAUSE).also { cachedPausePendingIntent = it }
+        } else {
+            cachedPlayPendingIntent
+                ?: getOrCreateServicePendingIntent(REQUEST_PLAY_PAUSE, ACTION_PLAY).also { cachedPlayPendingIntent = it }
+        }
 
-        val nextPendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_NEXT,
-            Intent(this, AudioPlaybackService::class.java).apply { action = ACTION_NEXT },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val nextPendingIntent = cachedNextPendingIntent
+            ?: getOrCreateServicePendingIntent(REQUEST_NEXT, ACTION_NEXT).also { cachedNextPendingIntent = it }
 
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_STOP,
-            Intent(this, AudioPlaybackService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val stopPendingIntent = cachedStopPendingIntent
+            ?: getOrCreateServicePendingIntent(REQUEST_STOP, ACTION_STOP).also { cachedStopPendingIntent = it }
 
-        val dismissedPendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_DISMISSED,
-            Intent(this, AudioPlaybackService::class.java).apply { action = ACTION_NOTIFICATION_DISMISSED },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val dismissedPendingIntent = cachedDismissedPendingIntent
+            ?: getOrCreateServicePendingIntent(REQUEST_DISMISSED, ACTION_NOTIFICATION_DISMISSED).also { cachedDismissedPendingIntent = it }
 
-        com.example.data.preferences.AppPreferences.init(this)
         val strings = com.example.ui.language.getAppStrings(com.example.data.preferences.AppPreferences.language.value)
         val artist = localizedArtist(audio.artist, strings)
         val album = AudioArtworkLoader.normalizeAlbum(audio.album)
@@ -806,6 +867,16 @@ class AudioPlaybackService : Service() {
         mediaSession?.release()
         mediaSession = null
         currentArtwork = null
+        lastMetadataKey = null
+        lastDisplayIconSource = null
+        lastDisplayIcon = null
+        cachedContentPendingIntent = null
+        cachedPrevPendingIntent = null
+        cachedPlayPendingIntent = null
+        cachedPausePendingIntent = null
+        cachedNextPendingIntent = null
+        cachedStopPendingIntent = null
+        cachedDismissedPendingIntent = null
         super.onDestroy()
     }
 
@@ -822,8 +893,11 @@ class AudioPlaybackService : Service() {
         private const val REQUEST_STOP = 104
         private const val REQUEST_MEDIA_BUTTON = 105
         private const val REQUEST_DISMISSED = 106
+        private const val REQUEST_PAUSE = 107
+        private const val DISPLAY_ICON_SIZE_PX = 128
 
         const val ACTION_UPDATE = "com.example.audio.ACTION_UPDATE"
+        const val ACTION_SYNC_POSITION = "com.example.audio.ACTION_SYNC_POSITION"
         const val ACTION_PLAY = "com.example.audio.ACTION_PLAY"
         const val ACTION_PAUSE = "com.example.audio.ACTION_PAUSE"
         const val ACTION_PREVIOUS = "com.example.audio.ACTION_PREVIOUS"
@@ -886,6 +960,20 @@ class AudioPlaybackService : Service() {
             isTransitioning: Boolean = false
         ) {
             startMediaService(context, audio, isPlaying, positionMs, durationMs, isTransitioning)
+        }
+
+        fun syncPlaybackPosition(
+            context: Context,
+            positionMs: Long,
+            durationMs: Long
+        ) {
+            if (!isServiceRunning) return
+            val intent = Intent(context, AudioPlaybackService::class.java).apply {
+                action = ACTION_SYNC_POSITION
+                putExtra(EXTRA_POSITION, positionMs.coerceAtLeast(0L))
+                putExtra(EXTRA_DURATION, durationMs.coerceAtLeast(0L))
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun stopMediaService(context: Context) {

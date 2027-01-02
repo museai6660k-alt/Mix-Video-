@@ -1564,15 +1564,17 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Periodic playback progress save (every 3 seconds while actively playing)
+    // Periodic playback progress save (every 3 seconds while actively playing, skipping unchanged positions)
     LaunchedEffect(exoPlayer, isPlaying, isUsingLibVlc) {
+        var lastPeriodicSavedPos = -1L
         while (isPlaying) {
             delay(3000L)
             val activelyPlaying = activeIsPlaying()
             val isEnded = isVideoEnded || (!isUsingLibVlc && exoPlayer.playbackState == Player.STATE_ENDED)
             if (activelyPlaying && !isEnded) {
                 val pos = activeCurrentPositionMs()
-                if (pos > 0) {
+                if (pos > 0 && kotlin.math.abs(pos - lastPeriodicSavedPos) >= 1_000L) {
+                    lastPeriodicSavedPos = pos
                     repository.savePlaybackHistory(currentVideo, pos)
                 }
             }

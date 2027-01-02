@@ -48,6 +48,7 @@ import com.example.ui.theme.LocalAppFontFamily
 import com.example.ui.theme.MixBlue
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.press3D
+import com.example.ui.theme.switch3DToggle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -115,6 +116,7 @@ fun SubtitleSettingsPanel(
                     onCheckedChange = onToggleSubtitles,
                     modifier = Modifier
                         .press3D(style = Press3DStyle.ICON)
+                        .switch3DToggle(checked = subtitlesEnabled)
                         .testTag("subtitle_enable_switch"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,

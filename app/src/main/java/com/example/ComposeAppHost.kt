@@ -520,11 +520,11 @@ private fun MainAppContent(
     val isMainShellActive = activeVideo == null && !showPrivateFolder
     LaunchedEffect(isMainShellActive) {
         if (isMainShellActive && (NavigationTab.AUDIO !in visitedTabs || NavigationTab.ME !in visitedTabs)) {
-            withFrameNanos {}
+            repeat(4) { withFrameNanos {} }
             if (NavigationTab.AUDIO !in visitedTabs) {
                 visitedTabs = visitedTabs + NavigationTab.AUDIO
             }
-            withFrameNanos {}
+            repeat(4) { withFrameNanos {} }
             if (NavigationTab.ME !in visitedTabs) {
                 visitedTabs = visitedTabs + NavigationTab.ME
             }

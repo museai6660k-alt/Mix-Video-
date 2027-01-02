@@ -202,7 +202,6 @@ class MediaRepository(private val context: Context) {
             val id = cursor.getLong(idCol)
             val contentUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
             val displayName = cursor.getString(nameCol) ?: "Video"
-            val title = cursor.getString(titleCol) ?: displayName
             val duration = cursor.getLong(durCol)
             val size = cursor.getLong(sizeCol)
             val width = cursor.getInt(wCol)

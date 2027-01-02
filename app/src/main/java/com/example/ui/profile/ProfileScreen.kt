@@ -79,8 +79,10 @@ import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.heading3DEnter
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
+import com.example.ui.theme.switch3DToggle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -93,10 +95,10 @@ fun ProfileScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val lazyRepository = remember(context) { lazy(LazyThreadSafetyMode.NONE) { MediaRepository(context) } }
-    val history by if (preloadedHistory != null) {
-        remember(preloadedHistory) { androidx.compose.runtime.mutableStateOf(preloadedHistory) }
+    val history = if (preloadedHistory != null) {
+        preloadedHistory
     } else {
-        lazyRepository.value.historyFlow.collectAsState(initial = emptyList())
+        lazyRepository.value.historyFlow.collectAsState(initial = emptyList()).value
     }
 
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -141,7 +143,8 @@ fun ProfileScreen(
                     fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp
+                    letterSpacing = (-0.2).sp,
+                    modifier = Modifier.heading3DEnter(key = "me_header")
                 )
             }
 
@@ -296,6 +299,7 @@ fun ProfileScreen(
                                 onCheckedChange = { AppPreferences.setBackgroundAudio(context, it) },
                                 modifier = Modifier
                                     .press3D(style = Press3DStyle.ICON)
+                                    .switch3DToggle(checked = backgroundPlayEnabled)
                                     .testTag("background_audio_switch"),
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,

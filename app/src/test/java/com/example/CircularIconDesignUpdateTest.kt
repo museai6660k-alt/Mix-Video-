@@ -61,7 +61,7 @@ class CircularIconDesignUpdateTest {
     }
 
     @Test
-    fun `splash screen shows exact MIX VIDEO title and true square logo bounds`() {
+    fun `splash screen shows exact Mix Video title and true square logo bounds`() {
         composeTestRule.mainClock.autoAdvance = false
         var containerWidth by mutableStateOf(360.dp)
 
@@ -75,13 +75,13 @@ class CircularIconDesignUpdateTest {
             }
         }
 
-        // Advance past Stage 4/5 reveal so logo & MIX VIDEO title reach settled 1.0f bounds
-        composeTestRule.mainClock.advanceTimeBy(1650)
+        // Advance past the 2–3s text reveal into the 3–4s stable hold so logo & title reach 1.0f bounds
+        composeTestRule.mainClock.advanceTimeBy(3200)
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("splash_title")
             .assertIsDisplayed()
-            .assertTextEquals("MIX VIDEO")
+            .assertTextEquals("Mix Video")
 
         val logoCompact = composeTestRule.onNodeWithTag("splash_logo_icon").getUnclippedBoundsInRoot()
         val widthCompact = (logoCompact.right - logoCompact.left).value
@@ -209,11 +209,11 @@ class CircularIconDesignUpdateTest {
     }
 
     @Test
-    fun `splash animation lasts 1800ms and fires onFinishSplash immediately after`() {
+    fun `splash animation lasts 4000ms and fires onFinishSplash immediately after`() {
         composeTestRule.mainClock.autoAdvance = false
         var finishCount = 0
 
-        assertEquals(1800L, com.example.ui.splash.SPLASH_DURATION_MS)
+        assertEquals(4000L, com.example.ui.splash.SPLASH_DURATION_MS)
 
         composeTestRule.setContent {
             MixVideoTheme(themeName = AppPreferences.THEME_WHITE_BLUE, isSystemDark = false) {
@@ -223,15 +223,15 @@ class CircularIconDesignUpdateTest {
             }
         }
 
-        // Still visible at 1750ms
-        composeTestRule.mainClock.advanceTimeBy(1750L)
+        // Still visible at 3900ms
+        composeTestRule.mainClock.advanceTimeBy(3900L)
         composeTestRule.onNodeWithTag("splash_screen").assertIsDisplayed()
-        assertEquals("Splash must not finish early at 1750ms", 0, finishCount)
+        assertEquals("Splash must not finish early at 3900ms", 0, finishCount)
 
-        // Finishes immediately after 1800ms completes with no extra delay
-        composeTestRule.mainClock.advanceTimeBy(100L)
+        // Finishes immediately after 4000ms completes with no extra delay
+        composeTestRule.mainClock.advanceTimeBy(200L)
         composeTestRule.waitForIdle()
-        assertEquals("Splash must finish exactly once at 1800ms", 1, finishCount)
+        assertEquals("Splash must finish exactly once at 4000ms", 1, finishCount)
     }
 
     @Test
@@ -263,16 +263,16 @@ class CircularIconDesignUpdateTest {
         composeTestRule.onNodeWithTag("splash_screen").assertIsDisplayed()
         assertEquals("Main shell must mount inside splash window after Frame 0", 1, mainContentMountedCount)
 
-        // Advance to Stage 5 reveal (~1650ms total): logo & MIX VIDEO title are fully revealed
-        composeTestRule.mainClock.advanceTimeBy(1400L)
+        // Advance into 3–4s stable hold (~3200ms total): logo & Mix Video title are fully revealed
+        composeTestRule.mainClock.advanceTimeBy(2950L)
         composeTestRule.onNodeWithTag("splash_logo_icon", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("splash_title", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextEquals("MIX VIDEO")
+            .assertTextEquals("Mix Video")
     }
 
     @Test
-    fun `splash shows subtle blue loading indicator only if initialization continues past 1800ms`() {
+    fun `splash shows subtle blue loading indicator only if initialization continues past 4000ms`() {
         composeTestRule.mainClock.autoAdvance = false
         var isHomeReady by mutableStateOf(false)
         var finishCount = 0
@@ -288,12 +288,12 @@ class CircularIconDesignUpdateTest {
             }
         }
 
-        // During the 1.8s animation, Stage 6 loader must remain hidden
-        composeTestRule.mainClock.advanceTimeBy(1500L)
+        // During the 4s animation, loader must remain hidden
+        composeTestRule.mainClock.advanceTimeBy(3700L)
         assertEquals(0, composeTestRule.onAllNodesWithTag("splash_loading_indicator").fetchSemanticsNodes().size)
         assertEquals(0, finishCount)
 
-        // Past 1800ms while home is still initializing, subtle Stage 6 loading indicator appears
+        // Past 4000ms while home is still initializing, subtle loading indicator appears
         composeTestRule.mainClock.advanceTimeBy(400L)
         composeTestRule.onNodeWithTag("splash_loading_indicator").assertIsDisplayed()
         assertEquals("Splash must wait for home content before finishing", 0, finishCount)
@@ -306,7 +306,7 @@ class CircularIconDesignUpdateTest {
     }
 
     @Test
-    fun `splash respects Reduced Motion while keeping logo MIX VIDEO title and 1800ms completion`() {
+    fun `splash respects Reduced Motion while keeping logo Mix Video title and 4000ms completion`() {
         composeTestRule.mainClock.autoAdvance = false
         var finishCount = 0
 
@@ -325,10 +325,10 @@ class CircularIconDesignUpdateTest {
         composeTestRule.onNodeWithTag("splash_logo_icon").assertIsDisplayed()
         composeTestRule.onNodeWithTag("splash_title")
             .assertIsDisplayed()
-            .assertTextEquals("MIX VIDEO")
+            .assertTextEquals("Mix Video")
         assertEquals(0, finishCount)
 
-        composeTestRule.mainClock.advanceTimeBy(1850L)
+        composeTestRule.mainClock.advanceTimeBy(4050L)
         composeTestRule.waitForIdle()
         assertEquals(1, finishCount)
     }

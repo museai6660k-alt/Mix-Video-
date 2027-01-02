@@ -219,7 +219,7 @@ sealed class VaultRenameResult {
     data class Failure(val errorMessage: String) : VaultRenameResult()
 }
 
-private data class DecryptionVerificationSummary(
+internal data class DecryptionVerificationSummary(
     val totalBytes: Long,
     val sha256Hex: String,
     val headSha256Hex: String = "",
@@ -227,7 +227,7 @@ private data class DecryptionVerificationSummary(
     val boundarySampleBytes: Int = 0
 )
 
-private data class UriVerificationOutcome(
+internal data class UriVerificationOutcome(
     val verifiedBytes: Long,
     val verifiedSha256: String,
     val diagnosticError: String? = null,
@@ -289,6 +289,22 @@ class PrivateVaultManager(private val context: Context) {
         private const val PREF_WRAPPED_DEK_V3 = "pref_vault_wrapped_dek_v3"
         private const val PREF_VAULT_METADATA_V3 = "pref_vault_metadata_v3_gcm"
         private const val PREF_ROBOLECTRIC_KEK = "pref_vault_robolectric_kek"
+
+        @Volatile
+        private var cachedMetadataCiphertext: String? = null
+        @Volatile
+        private var cachedMetadataVaultPath: String? = null
+        @Volatile
+        private var cachedMetadataItems: List<VaultMediaItem>? = null
+        @Volatile
+        internal var metadataDecryptCount: Int = 0
+            private set
+
+        internal fun clearMetadataCache() {
+            cachedMetadataCiphertext = null
+            cachedMetadataVaultPath = null
+            cachedMetadataItems = null
+        }
 
         private const val PREF_PIN_HASH = "pref_pin_hash"
         private const val PREF_PIN_SALT = "pref_pin_salt"
@@ -710,10 +726,21 @@ class PrivateVaultManager(private val context: Context) {
     fun getVaultItems(): List<VaultMediaItem> {
         val v3Encrypted = prefs.getString(PREF_VAULT_METADATA_V3, null)
         if (v3Encrypted != null) {
-            return parseMetadataJson(
-                runCatching { decryptGcmString(v3Encrypted) }.getOrNull()
-            )
+            val vaultPath = vaultDir.absolutePath
+            if (cachedMetadataVaultPath == vaultPath && cachedMetadataCiphertext == v3Encrypted) {
+                cachedMetadataItems?.let { return it }
+            }
+            val decryptedJson = runCatching { decryptGcmString(v3Encrypted) }.getOrNull()
+            metadataDecryptCount++
+            val parsed = parseMetadataJson(decryptedJson)
+            if (decryptedJson != null) {
+                cachedMetadataVaultPath = vaultPath
+                cachedMetadataCiphertext = v3Encrypted
+                cachedMetadataItems = parsed
+            }
+            return parsed
         }
+        clearMetadataCache()
 
         // Lossless migration from legacy CTR metadata if present
         val legacyEncrypted = prefs.getString(PREF_VAULT_METADATA, null) ?: return emptyList()
@@ -795,6 +822,9 @@ class PrivateVaultManager(private val context: Context) {
         }
         val encryptedData = encryptGcmString(jsonArray.toString())
         prefs.edit().putString(PREF_VAULT_METADATA_V3, encryptedData).commit()
+        cachedMetadataVaultPath = vaultDir.absolutePath
+        cachedMetadataCiphertext = encryptedData
+        cachedMetadataItems = items.sortedByDescending { it.dateAdded }
     }
 
     @Synchronized
@@ -1622,7 +1652,9 @@ class PrivateVaultManager(private val context: Context) {
     // -------------------------------------------------------------
     suspend fun restoreToPublicFolder(
         item: VaultMediaItem,
-        destination: VaultRestoreDestination
+        destination: VaultRestoreDestination,
+        onProgress: ((VaultRestoreProgress) -> Unit)? = null,
+        checkCancelled: () -> Unit = {}
     ): VaultRestoreResult = withContext(Dispatchers.IO) {
         val encryptedFile = resolveVaultFile(item.encryptedFileName)
             ?: return@withContext VaultRestoreResult.Failure(
@@ -1635,63 +1667,57 @@ class PrivateVaultManager(private val context: Context) {
         }
 
         val estimatedSize = if (item.sizeBytes > 0L) item.sizeBytes else (encryptedFile.length() - 16L).coerceAtLeast(1L)
-        if (!hasSufficientSpace(tempDir, estimatedSize)) {
+        val resolvedMime = inferMimeType(item.title, item.mimeType, item.isVideo)
+        val resolvedName = resolveSafeOriginalFilename(item.title, resolvedMime, item.isVideo)
+
+        val destinationSpaceDir = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && destination !is VaultRestoreDestination.CustomTreeUri) {
+            val subDir = if (destination == VaultRestoreDestination.DownloadsFolder) {
+                Environment.DIRECTORY_DOWNLOADS
+            } else if (item.isVideo) {
+                Environment.DIRECTORY_MOVIES
+            } else {
+                Environment.DIRECTORY_MUSIC
+            }
+            File(Environment.getExternalStoragePublicDirectory(subDir), "MixVideo")
+        } else {
+            Environment.getExternalStorageDirectory()
+        }
+        if (!hasSufficientSpace(destinationSpaceDir, estimatedSize)) {
             return@withContext VaultRestoreResult.Failure(
-                "Not enough storage space to decrypt and restore \"${item.title}\"."
+                "Not enough free storage space to restore \"${item.title}\" (${formatBytesForError(estimatedSize)} needed). Private copy was kept safe."
             )
         }
 
-        val stagingFile = File(tempDir, "restore_stage_${item.id}_${UUID.randomUUID()}.tmp")
         try {
-            // 1. Decrypt complete file into internal temp staging file while hashing & counting bytes
-            val summary = FileOutputStream(stagingFile).use { fos ->
-                decryptFileWithSha256(encryptedFile, fos).also {
-                    runCatching { fos.fd.sync() }
-                }
-            }
-
-            if (summary.totalBytes <= 0L || !stagingFile.exists() || stagingFile.length() <= 0L) {
-                stagingFile.delete()
-                return@withContext VaultRestoreResult.Failure(
-                    "Decryption produced an empty file; private copy was preserved."
-                )
-            }
-
-            if (item.sizeBytes > 0L && summary.totalBytes != item.sizeBytes) {
-                stagingFile.delete()
-                return@withContext VaultRestoreResult.Failure(
-                    "Size mismatch during decryption (expected ${item.sizeBytes} bytes, got ${summary.totalBytes} bytes). Private copy preserved."
-                )
-            }
-
-            if (item.sha256Hex.isNotEmpty() && !summary.sha256Hex.equals(item.sha256Hex, ignoreCase = true)) {
-                stagingFile.delete()
-                return@withContext VaultRestoreResult.Failure(
-                    "Integrity checksum mismatch (SHA-256 verification failed). Private copy preserved."
-                )
-            }
-
-            val resolvedMime = inferMimeType(item.title, item.mimeType, item.isVideo)
-            val resolvedName = resolveSafeOriginalFilename(item.title, resolvedMime, item.isVideo)
-
-            // 2. Write staged verified bytes atomically to the user's selected public folder
+            checkCancelled()
+            // Stream decrypted bytes directly to the destination (single-pass, bounded buffers, 1x disk space)
             val outcome = when (destination) {
                 is VaultRestoreDestination.CustomTreeUri ->
-                    restoreToCustomSafTree(stagingFile, resolvedName, resolvedMime, summary, destination.treeUri)
+                    restoreToCustomSafTree(
+                        encryptedFile = encryptedFile,
+                        item = item,
+                        estimatedSize = estimatedSize,
+                        fileName = resolvedName,
+                        mimeType = resolvedMime,
+                        treeUri = destination.treeUri,
+                        onProgress = onProgress,
+                        checkCancelled = checkCancelled
+                    )
                 VaultRestoreDestination.DefaultMediaFolder,
                 VaultRestoreDestination.DownloadsFolder ->
                     restoreToMediaStoreOrLegacyPublic(
-                        stagingFile = stagingFile,
+                        encryptedFile = encryptedFile,
+                        item = item,
+                        estimatedSize = estimatedSize,
                         fileName = resolvedName,
                         mimeType = resolvedMime,
-                        isVideo = item.isVideo,
-                        durationMs = item.durationMs,
                         preferDownloads = destination == VaultRestoreDestination.DownloadsFolder,
-                        expectedSummary = summary
+                        onProgress = onProgress,
+                        checkCancelled = checkCancelled
                     )
             }
 
-            // 3. Delete private encrypted copy ONLY AFTER public write and post-write verification succeeded
+            // Delete private encrypted copy ONLY AFTER public write, publish, and verification succeeded
             if (outcome is VaultRestoreResult.Success) {
                 if (item.sourceUri.isNotBlank()) {
                     removeLockedUri(item.sourceUri)
@@ -1700,16 +1726,16 @@ class PrivateVaultManager(private val context: Context) {
                 com.example.data.repository.MediaRepository.invalidateCache()
             }
             outcome
+        } catch (_: CancellationException) {
+            VaultRestoreResult.Cancelled()
         } catch (se: SecurityException) {
             VaultRestoreResult.Failure(
-                "Permission denied writing to the selected folder. Private copy is safe in Vault."
+                formatRestoreException(se, "selected folder", estimatedSize)
             )
         } catch (e: Exception) {
             VaultRestoreResult.Failure(
-                e.localizedMessage ?: "Failed to restore file cleanly; private copy preserved."
+                formatRestoreException(e, "selected folder", estimatedSize)
             )
-        } finally {
-            secureDeleteFile(stagingFile)
         }
     }
 
@@ -1718,66 +1744,133 @@ class PrivateVaultManager(private val context: Context) {
     }
 
     private fun restoreToCustomSafTree(
-        stagingFile: File,
+        encryptedFile: File,
+        item: VaultMediaItem,
+        estimatedSize: Long,
         fileName: String,
         mimeType: String,
-        expectedSummary: DecryptionVerificationSummary,
-        treeUri: Uri
+        treeUri: Uri,
+        onProgress: ((VaultRestoreProgress) -> Unit)? = null,
+        checkCancelled: () -> Unit = {}
     ): VaultRestoreResult {
         val resolver = context.contentResolver
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return VaultRestoreResult.Failure(
+                "Selected folder is no longer accessible. Private copy preserved."
+            )
         val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
         val targetName = resolveNonClobberingTreeName(parentDocUri, fileName)
 
-        val createdUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, targetName)
+        var createError: Throwable? = null
+        val createdUri = runCatching {
+            DocumentsContract.createDocument(resolver, parentDocUri, mimeType, targetName)
+        }.onFailure { createError = it }.getOrNull()
             ?: return VaultRestoreResult.Failure(
-                "Could not create \"$fileName\" inside the selected folder. Check write permissions."
+                "Could not create \"$fileName\" inside the selected folder${createError?.let { " (${formatShortExceptionDetail(it)})" }.orEmpty()}. Check write permissions."
             )
 
         return try {
-            resolver.openFileDescriptor(createdUri, "w")?.let { pfd ->
-                ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { fos ->
-                    streamFileCopy(stagingFile, fos)
-                    fos.flush()
-                    runCatching { fos.fd.sync() }
+            var writtenToDest = 0L
+            val summary: DecryptionVerificationSummary = openAndWriteDestinationStream(resolver, createdUri) { rawOut, fd ->
+                val countingOut = CountingOutputStream(rawOut)
+                val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
+                decryptFileWithSha256(
+                    sourceFile = encryptedFile,
+                    outputStream = buf,
+                    onProgress = { bytes ->
+                        onProgress?.invoke(
+                            VaultRestoreProgress(
+                                phase = VaultRestorePhase.DECRYPTING_AND_WRITING,
+                                bytesProcessed = bytes,
+                                totalBytes = estimatedSize,
+                                fileName = targetName
+                            )
+                        )
+                    },
+                    checkCancelled = checkCancelled
+                ).also {
+                    buf.flush()
+                    if (fd != null) runCatching { fd.sync() }
+                    writtenToDest = countingOut.bytesWritten
                 }
-            } ?: resolver.openOutputStream(createdUri, "wt")?.use { out ->
-                streamFileCopy(stagingFile, out)
-                out.flush()
-            } ?: throw IllegalStateException("Destination output stream unavailable")
+            }
 
-            val (writtenBytes, writtenSha) = verifyWrittenUri(createdUri)
-            if (writtenBytes <= 0L || writtenBytes != expectedSummary.totalBytes || writtenSha != expectedSummary.sha256Hex) {
+            val summaryError = validateDecryptedSummary(item, summary)
+            if (summaryError != null) {
                 runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                return VaultRestoreResult.Failure(summaryError)
+            }
+            if (writtenToDest != summary.totalBytes) {
+                runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                return VaultRestoreResult.Failure(
+                    "Incomplete destination write ($writtenToDest/${summary.totalBytes} bytes). Private copy preserved."
+                )
+            }
+
+            onProgress?.invoke(
+                VaultRestoreProgress(
+                    phase = VaultRestorePhase.VERIFYING,
+                    bytesProcessed = 0L,
+                    totalBytes = summary.totalBytes,
+                    fileName = targetName
+                )
+            )
+            val verification = verifyWrittenUriIntegrity(
+                uri = createdUri,
+                summary = summary,
+                writtenToOutputBytes = writtenToDest,
+                onProgress = { bytes ->
+                    onProgress?.invoke(
+                        VaultRestoreProgress(
+                            phase = VaultRestorePhase.VERIFYING,
+                            bytesProcessed = bytes,
+                            totalBytes = summary.totalBytes,
+                            fileName = targetName
+                        )
+                    )
+                },
+                checkCancelled = checkCancelled
+            )
+            if (verification.diagnosticError != null || verification.verifiedBytes <= 0L) {
+                runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                val detail = verification.diagnosticError ?: "written ${verification.verifiedBytes}/${summary.totalBytes} bytes"
                 VaultRestoreResult.Failure(
-                    "Restored file verification failed (written $writtenBytes/${expectedSummary.totalBytes} bytes). Private copy preserved."
+                    "Restored file verification failed ($detail). Private copy preserved."
                 )
             } else {
+                val restoredPath = extractPathFromSafDocumentUri(createdUri)
+                if (!restoredPath.isNullOrBlank()) {
+                    MediaScannerConnection.scanFile(context, arrayOf(restoredPath), arrayOf(mimeType), null)
+                }
                 VaultRestoreResult.Success(
                     restoredUri = createdUri,
                     displayName = targetName,
-                    sizeBytes = writtenBytes,
-                    verifiedSha256 = writtenSha,
+                    sizeBytes = summary.totalBytes,
+                    verifiedSha256 = verification.verifiedSha256.ifBlank { summary.sha256Hex },
                     destinationLabel = "Selected Folder"
                 )
             }
+        } catch (_: CancellationException) {
+            runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+            VaultRestoreResult.Cancelled()
         } catch (e: Exception) {
             runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
-            VaultRestoreResult.Failure(
-                e.localizedMessage ?: "Write to selected folder failed; private copy preserved."
-            )
+            VaultRestoreResult.Failure(formatRestoreException(e, "Selected Folder", estimatedSize))
         }
     }
 
     private fun restoreToMediaStoreOrLegacyPublic(
-        stagingFile: File,
+        encryptedFile: File,
+        item: VaultMediaItem,
+        estimatedSize: Long,
         fileName: String,
         mimeType: String,
-        isVideo: Boolean,
-        durationMs: Long,
         preferDownloads: Boolean,
-        expectedSummary: DecryptionVerificationSummary
+        onProgress: ((VaultRestoreProgress) -> Unit)? = null,
+        checkCancelled: () -> Unit = {}
     ): VaultRestoreResult {
+        val isVideo = item.isVideo
+        val durationMs = item.durationMs
         val folderSubDir = when {
             preferDownloads -> Environment.DIRECTORY_DOWNLOADS
             isVideo -> Environment.DIRECTORY_MOVIES
@@ -1796,10 +1889,9 @@ class PrivateVaultManager(private val context: Context) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.SIZE, expectedSummary.totalBytes)
                 put(MediaStore.MediaColumns.DATE_ADDED, nowSec)
                 put(MediaStore.MediaColumns.DATE_MODIFIED, nowSec)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folderSubDir/MixVideo")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folderSubDir/MixVideo/")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
                 if (!preferDownloads && !isVideo) {
                     put(MediaStore.Audio.Media.IS_MUSIC, 1)
@@ -1815,7 +1907,7 @@ class PrivateVaultManager(private val context: Context) {
                 // Some strict Android builds reject rare video MIME types (e.g. MKV/AVI/FLV) in Video collection;
                 // fall back to Downloads/MixVideo preserving exact filename, extension, MIME type, and bytes.
                 val fallbackValues = ContentValues(values).apply {
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MixVideo")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MixVideo/")
                     remove(MediaStore.MediaColumns.DURATION)
                 }
                 val fallbackUri = runCatching {
@@ -1831,30 +1923,119 @@ class PrivateVaultManager(private val context: Context) {
             }
 
             return try {
-                resolver.openFileDescriptor(insertedUri, "w")?.let { pfd ->
-                    ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { fos ->
-                        streamFileCopy(stagingFile, fos)
-                        fos.flush()
-                        runCatching { fos.fd.sync() }
+                var writtenToDest = 0L
+                val summary: DecryptionVerificationSummary = openAndWriteDestinationStream(resolver, insertedUri) { rawOut, fd ->
+                    val countingOut = CountingOutputStream(rawOut)
+                    val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
+                    decryptFileWithSha256(
+                        sourceFile = encryptedFile,
+                        outputStream = buf,
+                        onProgress = { bytes ->
+                            onProgress?.invoke(
+                                VaultRestoreProgress(
+                                    phase = VaultRestorePhase.DECRYPTING_AND_WRITING,
+                                    bytesProcessed = bytes,
+                                    totalBytes = estimatedSize,
+                                    fileName = fileName
+                                )
+                            )
+                        },
+                        checkCancelled = checkCancelled
+                    ).also {
+                        buf.flush()
+                        if (fd != null) runCatching { fd.sync() }
+                        writtenToDest = countingOut.bytesWritten
                     }
-                } ?: resolver.openOutputStream(insertedUri, "w")?.use { out ->
-                    streamFileCopy(stagingFile, out)
-                    out.flush()
-                } ?: throw IllegalStateException("MediaStore output stream unavailable")
+                }
 
-                val (writtenBytes, writtenSha) = verifyWrittenUri(insertedUri)
-                if (writtenBytes <= 0L || writtenBytes != expectedSummary.totalBytes || writtenSha != expectedSummary.sha256Hex) {
+                val summaryError = validateDecryptedSummary(item, summary)
+                if (summaryError != null) {
+                    runCatching { resolver.delete(insertedUri, null, null) }
+                    return VaultRestoreResult.Failure(summaryError)
+                }
+                if (writtenToDest != summary.totalBytes) {
                     runCatching { resolver.delete(insertedUri, null, null) }
                     return VaultRestoreResult.Failure(
-                        "Restored file verification failed (written $writtenBytes/${expectedSummary.totalBytes} bytes). Private copy preserved."
+                        "Incomplete destination write ($writtenToDest/${summary.totalBytes} bytes). Private copy preserved."
                     )
                 }
 
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                onProgress?.invoke(
+                    VaultRestoreProgress(
+                        phase = VaultRestorePhase.VERIFYING,
+                        bytesProcessed = 0L,
+                        totalBytes = summary.totalBytes,
+                        fileName = fileName
+                    )
+                )
+                var verification = verifyWrittenUriIntegrity(
+                    uri = insertedUri,
+                    summary = summary,
+                    writtenToOutputBytes = writtenToDest,
+                    onProgress = { bytes ->
+                        onProgress?.invoke(
+                            VaultRestoreProgress(
+                                phase = VaultRestorePhase.VERIFYING,
+                                bytesProcessed = bytes,
+                                totalBytes = summary.totalBytes,
+                                fileName = fileName
+                            )
+                        )
+                    },
+                    checkCancelled = checkCancelled,
+                    deferPendingZeroSize = true
+                )
+                if (verification.diagnosticError != null && !verification.blockedWhilePending) {
+                    runCatching { resolver.delete(insertedUri, null, null) }
+                    return VaultRestoreResult.Failure(
+                        "Restored file verification failed (${verification.diagnosticError}). Private copy preserved."
+                    )
                 }
-                resolver.update(insertedUri, publishValues, null, null)
+
+                val needPostPublishVerify = verification.blockedWhilePending || verification.verifiedBytes <= 0L
+                onProgress?.invoke(
+                    VaultRestoreProgress(
+                        phase = VaultRestorePhase.FINALIZING,
+                        bytesProcessed = summary.totalBytes,
+                        totalBytes = summary.totalBytes,
+                        fileName = fileName
+                    )
+                )
+                val (published, publishErr) = publishMediaStorePendingEntry(resolver, insertedUri, summary.totalBytes)
+                if (!published) {
+                    runCatching { resolver.delete(insertedUri, null, null) }
+                    val detail = if (!publishErr.isNullOrBlank()) " ($publishErr)" else ""
+                    return VaultRestoreResult.Failure(
+                        "Failed to finalize restored file in \"$effectiveLabel\"$detail. Private copy was kept safe."
+                    )
+                }
+
+                if (needPostPublishVerify) {
+                    verification = verifyWrittenUriIntegrity(
+                        uri = insertedUri,
+                        summary = summary,
+                        writtenToOutputBytes = writtenToDest,
+                        onProgress = { bytes ->
+                            onProgress?.invoke(
+                                VaultRestoreProgress(
+                                    phase = VaultRestorePhase.VERIFYING,
+                                    bytesProcessed = bytes,
+                                    totalBytes = summary.totalBytes,
+                                    fileName = fileName
+                                )
+                            )
+                        },
+                        checkCancelled = checkCancelled,
+                        deferPendingZeroSize = false
+                    )
+                    if (verification.diagnosticError != null || verification.verifiedBytes <= 0L) {
+                        runCatching { resolver.delete(insertedUri, null, null) }
+                        val detail = verification.diagnosticError ?: "written ${verification.verifiedBytes}/${summary.totalBytes} bytes"
+                        return VaultRestoreResult.Failure(
+                            "Restored file verification failed ($detail). Private copy preserved."
+                        )
+                    }
+                }
 
                 val actualName = runCatching {
                     resolver.query(
@@ -1871,15 +2052,16 @@ class PrivateVaultManager(private val context: Context) {
                 VaultRestoreResult.Success(
                     restoredUri = insertedUri,
                     displayName = actualName,
-                    sizeBytes = writtenBytes,
-                    verifiedSha256 = writtenSha,
+                    sizeBytes = summary.totalBytes,
+                    verifiedSha256 = verification.verifiedSha256.ifBlank { summary.sha256Hex },
                     destinationLabel = effectiveLabel
                 )
+            } catch (_: CancellationException) {
+                runCatching { resolver.delete(insertedUri, null, null) }
+                VaultRestoreResult.Cancelled()
             } catch (e: Exception) {
                 runCatching { resolver.delete(insertedUri, null, null) }
-                VaultRestoreResult.Failure(
-                    e.localizedMessage ?: "Failed writing restored file to $effectiveLabel"
-                )
+                VaultRestoreResult.Failure(formatRestoreException(e, effectiveLabel, estimatedSize))
             }
         } else {
             val basePublicDir = Environment.getExternalStoragePublicDirectory(folderSubDir)
@@ -1887,20 +2069,67 @@ class PrivateVaultManager(private val context: Context) {
             if (!targetDir.exists() && !targetDir.mkdirs()) {
                 return VaultRestoreResult.Failure("Cannot create destination directory $folderLabel")
             }
-            if (!hasSufficientSpace(targetDir, expectedSummary.totalBytes)) {
+            if (!hasSufficientSpace(targetDir, estimatedSize)) {
                 return VaultRestoreResult.Failure("Insufficient space in $folderLabel")
             }
 
             val finalTarget = resolveNonClobberingLocalFile(targetDir, fileName)
             val hiddenTmpTarget = File(targetDir, ".tmp_restore_${UUID.randomUUID()}")
             return try {
-                FileOutputStream(hiddenTmpTarget).use { fos ->
-                    streamFileCopy(stagingFile, fos)
-                    fos.flush()
-                    runCatching { fos.fd.sync() }
+                var writtenToDest = 0L
+                val summary = FileOutputStream(hiddenTmpTarget).use { fos ->
+                    val countingOut = CountingOutputStream(fos)
+                    val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
+                    decryptFileWithSha256(
+                        sourceFile = encryptedFile,
+                        outputStream = buf,
+                        onProgress = { bytes ->
+                            onProgress?.invoke(
+                                VaultRestoreProgress(
+                                    phase = VaultRestorePhase.DECRYPTING_AND_WRITING,
+                                    bytesProcessed = bytes,
+                                    totalBytes = estimatedSize,
+                                    fileName = finalTarget.name
+                                )
+                            )
+                        },
+                        checkCancelled = checkCancelled
+                    ).also {
+                        buf.flush()
+                        runCatching { fos.fd.sync() }
+                        writtenToDest = countingOut.bytesWritten
+                    }
                 }
-                val (writtenBytes, writtenSha) = verifyWrittenFile(hiddenTmpTarget)
-                if (writtenBytes <= 0L || writtenBytes != expectedSummary.totalBytes || writtenSha != expectedSummary.sha256Hex) {
+                val summaryError = validateDecryptedSummary(item, summary)
+                if (summaryError != null) {
+                    hiddenTmpTarget.delete()
+                    return VaultRestoreResult.Failure(summaryError)
+                }
+                onProgress?.invoke(
+                    VaultRestoreProgress(
+                        phase = VaultRestorePhase.VERIFYING,
+                        bytesProcessed = 0L,
+                        totalBytes = summary.totalBytes,
+                        fileName = finalTarget.name
+                    )
+                )
+                val (writtenBytes, writtenSha) = verifyWrittenFileIntegrity(
+                    file = hiddenTmpTarget,
+                    summary = summary,
+                    writtenToOutputBytes = writtenToDest,
+                    onProgress = { bytes ->
+                        onProgress?.invoke(
+                            VaultRestoreProgress(
+                                phase = VaultRestorePhase.VERIFYING,
+                                bytesProcessed = bytes,
+                                totalBytes = summary.totalBytes,
+                                fileName = finalTarget.name
+                            )
+                        )
+                    },
+                    checkCancelled = checkCancelled
+                )
+                if (writtenBytes <= 0L || writtenBytes != summary.totalBytes || !writtenSha.equals(summary.sha256Hex, ignoreCase = true)) {
                     hiddenTmpTarget.delete()
                     return VaultRestoreResult.Failure(
                         "Restored file integrity check failed; private copy preserved."
@@ -1925,12 +2154,16 @@ class PrivateVaultManager(private val context: Context) {
                     verifiedSha256 = writtenSha,
                     destinationLabel = folderLabel
                 )
+            } catch (_: CancellationException) {
+                hiddenTmpTarget.delete()
+                VaultRestoreResult.Cancelled()
             } catch (e: Exception) {
                 hiddenTmpTarget.delete()
-                VaultRestoreResult.Failure(e.localizedMessage ?: "Restore failed; private copy preserved.")
+                VaultRestoreResult.Failure(formatRestoreException(e, folderLabel, estimatedSize))
             }
         }
     }
+
 
     private class CountingOutputStream(private val delegate: OutputStream) : OutputStream() {
         var bytesWritten: Long = 0L
@@ -2108,21 +2341,86 @@ class PrivateVaultManager(private val context: Context) {
     }
 
     /**
+     * Opens a writable destination stream reliably across Android Scoped Storage / MediaStore /
+     * SAF / OEM document providers. Tries `openFileDescriptor` across `"w"`, `"wt"`, and `"rwt"`
+     * modes before falling back to `openOutputStream` (`"wt"`, `"w"`). Fatal permission/quota/cancel
+     * errors are immediately propagated rather than retried.
+     */
+    internal fun <T> openAndWriteDestinationStream(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        action: (OutputStream, java.io.FileDescriptor?) -> T
+    ): T {
+        var lastError: Throwable? = null
+        val pfdModes = arrayOf("w", "wt", "rwt")
+        for (mode in pfdModes) {
+            val pfd = try {
+                resolver.openFileDescriptor(uri, mode)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (se: SecurityException) {
+                throw se
+            } catch (t: Throwable) {
+                if (isNoSpaceError(t) || isFileTooLargeForFilesystemError(t) || hasErrno(t, android.system.OsConstants.EROFS)) {
+                    throw t
+                }
+                lastError = t
+                null
+            }
+            if (pfd != null) {
+                return ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { fos ->
+                    action(fos, fos.fd)
+                }
+            }
+        }
+
+        val streamModes = arrayOf("wt", "w")
+        for (mode in streamModes) {
+            val out = try {
+                resolver.openOutputStream(uri, mode)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (se: SecurityException) {
+                throw se
+            } catch (t: Throwable) {
+                if (isNoSpaceError(t) || isFileTooLargeForFilesystemError(t) || hasErrno(t, android.system.OsConstants.EROFS)) {
+                    throw t
+                }
+                lastError = t
+                null
+            }
+            if (out != null) {
+                return out.use { stream ->
+                    val fd = (stream as? FileOutputStream)?.fd
+                    action(stream, fd)
+                }
+            }
+        }
+
+        val detail = lastError?.let { formatShortExceptionDetail(it) } ?: "provider returned null stream"
+        throw java.io.IOException("Destination output stream unavailable ($detail)", lastError)
+    }
+
+    /**
      * Verifies a large restored MediaStore / SAF URI cleanly without performing a fragile
      * second full-file multi-GB read-back over FUSE:
      * - Confirms the destination stream accepted all bytes (`writtenToOutputBytes == summary.totalBytes`)
      *   while decrypting every 1 MiB AES-256-GCM chunk + EOF sentinel + full SHA-256.
      * - For files <= 32 MiB, performs full SHA-256 read-back.
-     * - For files > 32 MiB, verifies exact committed descriptor/column size (`statSize` / `OpenableColumns.SIZE`)
-     *   plus readable head & tail 512 KiB boundary SHA-256 digests directly against the written file,
-     *   and never swallows exceptions.
+     * - For files > 32 MiB, verifies exact committed descriptor/channel/column size
+     *   (`statSize` / `channel.size()` / `OpenableColumns.SIZE`) plus readable head & tail 512 KiB
+     *   boundary SHA-256 digests directly against the written file.
+     * - When [deferPendingZeroSize] is true (pre-publish `IS_PENDING=1`), a stale `0L` size from
+     *   FUSE/MediaStore is deferred via `blockedWhilePending = true` instead of deleting a valid
+     *   multi-GB file before publish.
      */
-    private fun verifyWrittenUriIntegrity(
+    internal fun verifyWrittenUriIntegrity(
         uri: Uri,
         summary: DecryptionVerificationSummary,
         writtenToOutputBytes: Long,
         onProgress: ((Long) -> Unit)? = null,
-        checkCancelled: (() -> Unit)? = null
+        checkCancelled: (() -> Unit)? = null,
+        deferPendingZeroSize: Boolean = false
     ): UriVerificationOutcome {
         if (writtenToOutputBytes != summary.totalBytes) {
             return UriVerificationOutcome(
@@ -2154,18 +2452,36 @@ class PrivateVaultManager(private val context: Context) {
             return try {
                 pfd.use { descriptor ->
                     val statSize = descriptor.statSize
-                    val reportedSize = if (statSize >= 0L) statSize else queryUriReportedSize(uri)
-                    if (reportedSize >= 0L && reportedSize != summary.totalBytes) {
-                        return UriVerificationOutcome(
-                            verifiedBytes = reportedSize,
-                            verifiedSha256 = "",
-                            diagnosticError = "Committed file size mismatch ($reportedSize/${summary.totalBytes} bytes)"
-                        )
-                    }
-
+                    val queriedSize = if (statSize > 0L) statSize else queryUriReportedSize(uri)
                     val sampleLen = summary.boundarySampleBytes.coerceAtLeast(1)
                         .coerceAtMost(minOf(summary.totalBytes, BOUNDARY_VERIFY_BYTES.toLong()).toInt())
+                    var effectiveSize = -1L
+
                     FileInputStream(descriptor.fileDescriptor).use { fis ->
+                        val channelSize = runCatching { fis.channel.size() }.getOrDefault(-1L)
+                        effectiveSize = when {
+                            statSize > 0L -> statSize
+                            channelSize > 0L -> channelSize
+                            queriedSize > 0L -> queriedSize
+                            statSize == 0L || channelSize == 0L || queriedSize == 0L -> 0L
+                            else -> -1L
+                        }
+                        if (effectiveSize == 0L && deferPendingZeroSize) {
+                            return UriVerificationOutcome(
+                                verifiedBytes = 0L,
+                                verifiedSha256 = "",
+                                diagnosticError = "Pending MediaStore entry reported 0 bytes before publish",
+                                blockedWhilePending = true
+                            )
+                        }
+                        if (effectiveSize >= 0L && effectiveSize != summary.totalBytes) {
+                            return UriVerificationOutcome(
+                                verifiedBytes = effectiveSize,
+                                verifiedSha256 = "",
+                                diagnosticError = "Committed file size mismatch ($effectiveSize/${summary.totalBytes} bytes)"
+                            )
+                        }
+
                         val headBuf = ByteArray(sampleLen)
                         var headRead = 0
                         while (headRead < sampleLen) {
@@ -2227,7 +2543,7 @@ class PrivateVaultManager(private val context: Context) {
                     }
 
                     onProgress?.invoke(summary.totalBytes)
-                    val finalSize = if (reportedSize > 0L) reportedSize else summary.totalBytes
+                    val finalSize = if (effectiveSize > 0L) effectiveSize else summary.totalBytes
                     UriVerificationOutcome(finalSize, summary.sha256Hex)
                 }
             } catch (ce: CancellationException) {
@@ -2250,6 +2566,14 @@ class PrivateVaultManager(private val context: Context) {
         }
 
         val reportedSize = queryUriReportedSize(uri)
+        if (reportedSize == 0L && deferPendingZeroSize) {
+            return UriVerificationOutcome(
+                verifiedBytes = 0L,
+                verifiedSha256 = "",
+                diagnosticError = "Pending MediaStore entry reported 0 bytes before publish",
+                blockedWhilePending = true
+            )
+        }
         val stream = runCatching { resolver.openInputStream(uri) }
             .onFailure { if (openErr == null) openErr = it }
             .getOrNull()
@@ -2280,6 +2604,8 @@ class PrivateVaultManager(private val context: Context) {
             }
             if (reportedSize > 0L && reportedSize != summary.totalBytes) {
                 UriVerificationOutcome(reportedSize, "", diagnosticError = "Size mismatch ($reportedSize/${summary.totalBytes})")
+            } else if (reportedSize == 0L && !deferPendingZeroSize) {
+                UriVerificationOutcome(0L, "", diagnosticError = "Size mismatch (0/${summary.totalBytes})")
             } else {
                 onProgress?.invoke(summary.totalBytes)
                 UriVerificationOutcome(summary.totalBytes, summary.sha256Hex)
@@ -3853,32 +4179,8 @@ class PrivateVaultManager(private val context: Context) {
 
         return try {
             var writtenToDest = 0L
-            val summary: DecryptionVerificationSummary = resolver.openFileDescriptor(insertedUri, "w")?.let { pfd ->
-                ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { fos ->
-                    val countingOut = CountingOutputStream(fos)
-                    val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
-                    decryptFileWithSha256(
-                        sourceFile = encryptedFile,
-                        outputStream = buf,
-                        onProgress = { bytes ->
-                            onProgress?.invoke(
-                                VaultRestoreProgress(
-                                    phase = VaultRestorePhase.DECRYPTING_AND_WRITING,
-                                    bytesProcessed = bytes,
-                                    totalBytes = estimatedSize,
-                                    fileName = fileName
-                                )
-                            )
-                        },
-                        checkCancelled = checkCancelled
-                    ).also {
-                        buf.flush()
-                        runCatching { fos.fd.sync() }
-                        writtenToDest = countingOut.bytesWritten
-                    }
-                }
-            } ?: resolver.openOutputStream(insertedUri, "w")?.use { out ->
-                val countingOut = CountingOutputStream(out)
+            val summary: DecryptionVerificationSummary = openAndWriteDestinationStream(resolver, insertedUri) { rawOut, fd ->
+                val countingOut = CountingOutputStream(rawOut)
                 val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
                 decryptFileWithSha256(
                     sourceFile = encryptedFile,
@@ -3896,9 +4198,10 @@ class PrivateVaultManager(private val context: Context) {
                     checkCancelled = checkCancelled
                 ).also {
                     buf.flush()
+                    if (fd != null) runCatching { fd.sync() }
                     writtenToDest = countingOut.bytesWritten
                 }
-            } ?: throw IllegalStateException("MediaStore output stream unavailable")
+            }
 
             val summaryError = validateDecryptedSummary(item, summary)
             if (summaryError != null) {
@@ -3934,10 +4237,11 @@ class PrivateVaultManager(private val context: Context) {
                         )
                     )
                 },
-                checkCancelled = checkCancelled
+                checkCancelled = checkCancelled,
+                deferPendingZeroSize = true
             )
 
-            // If pre-publish verification hit a real integrity/size failure (NOT a pending-URI read block), fail & clean up now
+            // If pre-publish verification hit a real integrity/size failure (NOT a pending-URI read block or stale 0-byte size), fail & clean up now
             if (verification.diagnosticError != null && !verification.blockedWhilePending) {
                 runCatching { resolver.delete(insertedUri, null, null) }
                 return VaultRestoreResult.Failure(
@@ -3978,7 +4282,8 @@ class PrivateVaultManager(private val context: Context) {
                             )
                         )
                     },
-                    checkCancelled = checkCancelled
+                    checkCancelled = checkCancelled,
+                    deferPendingZeroSize = false
                 )
                 if (verification.diagnosticError != null || verification.verifiedBytes <= 0L) {
                     runCatching { resolver.delete(insertedUri, null, null) }
@@ -4164,32 +4469,8 @@ class PrivateVaultManager(private val context: Context) {
 
         return try {
             var writtenToDest = 0L
-            val summary: DecryptionVerificationSummary = resolver.openFileDescriptor(createdUri, "w")?.let { pfd ->
-                ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { fos ->
-                    val countingOut = CountingOutputStream(fos)
-                    val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
-                    decryptFileWithSha256(
-                        sourceFile = encryptedFile,
-                        outputStream = buf,
-                        onProgress = { bytes ->
-                            onProgress?.invoke(
-                                VaultRestoreProgress(
-                                    phase = VaultRestorePhase.DECRYPTING_AND_WRITING,
-                                    bytesProcessed = bytes,
-                                    totalBytes = estimatedSize,
-                                    fileName = fileName
-                                )
-                            )
-                        },
-                        checkCancelled = checkCancelled
-                    ).also {
-                        buf.flush()
-                        runCatching { fos.fd.sync() }
-                        writtenToDest = countingOut.bytesWritten
-                    }
-                }
-            } ?: resolver.openOutputStream(createdUri, "wt")?.use { out ->
-                val countingOut = CountingOutputStream(out)
+            val summary: DecryptionVerificationSummary = openAndWriteDestinationStream(resolver, createdUri) { rawOut, fd ->
+                val countingOut = CountingOutputStream(rawOut)
                 val buf = countingOut.buffered(STREAM_IO_BUFFER_SIZE)
                 decryptFileWithSha256(
                     sourceFile = encryptedFile,
@@ -4207,9 +4488,10 @@ class PrivateVaultManager(private val context: Context) {
                     checkCancelled = checkCancelled
                 ).also {
                     buf.flush()
+                    if (fd != null) runCatching { fd.sync() }
                     writtenToDest = countingOut.bytesWritten
                 }
-            } ?: throw IllegalStateException("Destination output stream unavailable")
+            }
 
             val summaryError = validateDecryptedSummary(item, summary)
             if (summaryError != null) {

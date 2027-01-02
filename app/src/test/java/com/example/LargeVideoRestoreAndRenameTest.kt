@@ -953,6 +953,219 @@ class LargeVideoRestoreAndRenameTest {
         }
     }
 
+    @Test
+    fun `restoreToPublicFolder streams multi-chunk audio without temp staging file and reports progress`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vaultManager = PrivateVaultManager(context)
+        val originDir = File(context.cacheDir, "pub_stream_origin_${System.nanoTime()}").apply { mkdirs() }
+        val sourceFile = File(originDir, "Long_Lossless_Audio.flac")
+
+        // 2.5 MiB -> spans multiple 1 MiB AES-256-GCM chunks
+        val payload = ByteArray((2.5 * 1024 * 1024).toInt()) { idx -> ((idx * 17 + 9) and 0xFF).toByte() }
+        sourceFile.writeBytes(payload)
+        val expectedSha = sha256Hex(payload)
+
+        var importedItem: VaultMediaItem? = null
+        try {
+            val importRes = vaultManager.importMedia(
+                uri = Uri.fromFile(sourceFile),
+                knownFilePath = sourceFile.absolutePath,
+                knownTitleWithExt = sourceFile.name,
+                knownMimeType = "audio/flac",
+                knownIsVideo = false,
+                knownDurationMs = 240_000L
+            ) as VaultImportResult.Success
+            importedItem = importRes.item
+
+            val observedPhases = linkedSetOf<VaultRestorePhase>()
+            var sawStagingTempFile = false
+            val tempDir = File(context.cacheDir, "vault_temp")
+
+            val restoreResult = vaultManager.restoreToPublicFolder(
+                item = importedItem,
+                destination = com.example.security.VaultRestoreDestination.DownloadsFolder,
+                onProgress = { progress ->
+                    observedPhases.add(progress.phase)
+                    if (tempDir.listFiles()?.any { it.name.startsWith("restore_stage_") } == true) {
+                        sawStagingTempFile = true
+                    }
+                }
+            )
+
+            assertTrue("Expected Success, got $restoreResult", restoreResult is VaultRestoreResult.Success)
+            val success = restoreResult as VaultRestoreResult.Success
+            assertEquals(payload.size.toLong(), success.sizeBytes)
+            assertEquals(expectedSha, success.verifiedSha256)
+            assertFalse("Single-pass streaming must not create restore_stage_*.tmp", sawStagingTempFile)
+            assertTrue("Expected DECRYPTING_AND_WRITING progress phase", VaultRestorePhase.DECRYPTING_AND_WRITING in observedPhases)
+            assertTrue("Expected VERIFYING progress phase", VaultRestorePhase.VERIFYING in observedPhases)
+            assertTrue(
+                "Private copy must be removed only after verified restore",
+                vaultManager.getVaultItems().none { it.id == importedItem.id }
+            )
+            // Clean up restored URI
+            runCatching { context.contentResolver.delete(success.restoredUri, null, null) }
+        } finally {
+            importedItem?.let { vaultManager.deleteItem(it.id) }
+            originDir.deleteRecursively()
+            vaultManager.clearTempFiles()
+        }
+    }
+
+    @Test
+    fun `restoreToPublicFolder preserves private copy when cancelled mid-stream`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vaultManager = PrivateVaultManager(context)
+        val originDir = File(context.cacheDir, "pub_cancel_origin_${System.nanoTime()}").apply { mkdirs() }
+        val sourceFile = File(originDir, "Cancel_Safety_Test.mp4")
+        val payload = ByteArray(2 * 1024 * 1024 + 1024) { idx -> ((idx * 23) and 0xFF).toByte() }
+        sourceFile.writeBytes(payload)
+
+        var importedItem: VaultMediaItem? = null
+        try {
+            val importRes = vaultManager.importMedia(
+                uri = Uri.fromFile(sourceFile),
+                knownFilePath = sourceFile.absolutePath,
+                knownTitleWithExt = sourceFile.name,
+                knownMimeType = "video/mp4",
+                knownIsVideo = true
+            ) as VaultImportResult.Success
+            importedItem = importRes.item
+
+            var checks = 0
+            val result = vaultManager.restoreToPublicFolder(
+                item = importedItem,
+                destination = com.example.security.VaultRestoreDestination.DefaultMediaFolder,
+                checkCancelled = {
+                    checks += 1
+                    if (checks >= 2) throw CancellationException("User cancelled restore")
+                }
+            )
+
+            assertTrue("Expected Cancelled, got $result", result is VaultRestoreResult.Cancelled)
+            assertTrue(
+                "Cancelled restore MUST keep private item intact in Vault",
+                vaultManager.getVaultItems().any { it.id == importedItem.id }
+            )
+        } finally {
+            importedItem?.let { vaultManager.deleteItem(it.id) }
+            originDir.deleteRecursively()
+            vaultManager.clearTempFiles()
+        }
+    }
+
+    @Test
+    fun `verifyWrittenUriIntegrity defers stale 0-byte pending MediaStore size instead of failing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vaultManager = PrivateVaultManager(context)
+        val authority = "com.example.test.pendingzero.${System.nanoTime()}"
+        val testUri = Uri.parse("content://$authority/video/1")
+        val fakeLargeBytes = 40L * 1024L * 1024L // > 32 MiB threshold
+
+        val provider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor {
+                val cursor = android.database.MatrixCursor(arrayOf(android.provider.OpenableColumns.SIZE))
+                cursor.addRow(arrayOf(0L))
+                return cursor
+            }
+            override fun getType(uri: Uri): String = "video/mp4"
+            override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor {
+                throw java.io.FileNotFoundException("Not backed by direct fd")
+            }
+            override fun openAssetFile(uri: Uri, mode: String): android.content.res.AssetFileDescriptor? = null
+        }
+        provider.attachInfo(context, android.content.pm.ProviderInfo().apply { this.authority = authority })
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider)
+
+        val summary = com.example.security.DecryptionVerificationSummary(
+            totalBytes = fakeLargeBytes,
+            sha256Hex = "a".repeat(64),
+            headSha256Hex = "b".repeat(64),
+            tailSha256Hex = "c".repeat(64),
+            boundarySampleBytes = 512 * 1024
+        )
+
+        val prePublish = vaultManager.verifyWrittenUriIntegrity(
+            uri = testUri,
+            summary = summary,
+            writtenToOutputBytes = fakeLargeBytes,
+            deferPendingZeroSize = true
+        )
+        assertTrue(
+            "Pre-publish stale 0-byte size must be deferred via blockedWhilePending=true (got $prePublish)",
+            prePublish.blockedWhilePending
+        )
+
+        val postPublish = vaultManager.verifyWrittenUriIntegrity(
+            uri = testUri,
+            summary = summary,
+            writtenToOutputBytes = fakeLargeBytes,
+            deferPendingZeroSize = false
+        )
+        assertNotNull("Post-publish 0-byte size must still fail verification", postPublish.diagnosticError)
+    }
+
+    @Test
+    fun `openAndWriteDestinationStream retries alternate modes when openFileDescriptor throws`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vaultManager = PrivateVaultManager(context)
+        val authority = "com.example.test.fallback.${System.nanoTime()}"
+        val testUri = Uri.parse("content://$authority/doc/1")
+        val targetFile = File(context.cacheDir, "fallback_out_${System.nanoTime()}.bin")
+        val attemptedPfdModes = mutableListOf<String>()
+
+        val provider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor? = null
+            override fun getType(uri: Uri): String = "application/octet-stream"
+            override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor {
+                attemptedPfdModes.add(mode)
+                if (mode == "w") {
+                    throw IllegalArgumentException("Mode 'w' not supported by provider")
+                }
+                return android.os.ParcelFileDescriptor.open(
+                    targetFile,
+                    android.os.ParcelFileDescriptor.MODE_CREATE or
+                        android.os.ParcelFileDescriptor.MODE_WRITE_ONLY or
+                        android.os.ParcelFileDescriptor.MODE_TRUNCATE
+                )
+            }
+        }
+        provider.attachInfo(context, android.content.pm.ProviderInfo().apply { this.authority = authority })
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider)
+
+        try {
+            val expected = "fallback-streaming-ok".toByteArray()
+            vaultManager.openAndWriteDestinationStream(context.contentResolver, testUri) { out, _ ->
+                out.write(expected)
+                out.flush()
+            }
+            assertEquals(listOf("w", "wt"), attemptedPfdModes)
+            assertArrayEquals(expected, targetFile.readBytes())
+        } finally {
+            targetFile.delete()
+        }
+    }
+
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }

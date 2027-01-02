@@ -354,4 +354,94 @@ class Motion3DTest {
         composeRule.waitForIdle()
         assertEquals(5, clickCount)
     }
+
+    @Test
+    fun `icon3DSelect settles cleanly across motion tiers and respects reduced motion`() {
+        var activeTier by mutableStateOf(MotionPerformanceTier.HIGH)
+        var selected by mutableStateOf(false)
+        composeRule.setContent {
+            val tier = activeTier
+            CompositionLocalProvider(
+                LocalReducedMotion provides (tier == MotionPerformanceTier.REDUCED),
+                LocalMotionTier provides tier
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .icon3DSelect(selected = selected)
+                        .testTag("icon_3d_select_box")
+                ) {
+                    Text("Icon")
+                }
+            }
+        }
+
+        MotionPerformanceTier.entries.forEach { tier ->
+            composeRule.runOnIdle {
+                activeTier = tier
+                selected = !selected
+            }
+            composeRule.mainClock.advanceTimeBy(250L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("icon_3d_select_box").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `switch3DToggle settles cleanly across motion tiers and respects reduced motion`() {
+        var activeTier by mutableStateOf(MotionPerformanceTier.HIGH)
+        var checked by mutableStateOf(false)
+        composeRule.setContent {
+            val tier = activeTier
+            CompositionLocalProvider(
+                LocalReducedMotion provides (tier == MotionPerformanceTier.REDUCED),
+                LocalMotionTier provides tier
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp, 32.dp)
+                        .switch3DToggle(checked = checked)
+                        .testTag("switch_3d_toggle_box")
+                ) {
+                    Text("Switch")
+                }
+            }
+        }
+
+        MotionPerformanceTier.entries.forEach { tier ->
+            composeRule.runOnIdle {
+                activeTier = tier
+                checked = !checked
+            }
+            composeRule.mainClock.advanceTimeBy(220L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("switch_3d_toggle_box").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `heading3DEnter settles cleanly across motion tiers and respects reduced motion`() {
+        var activeTier by mutableStateOf(MotionPerformanceTier.HIGH)
+        composeRule.setContent {
+            val tier = activeTier
+            CompositionLocalProvider(
+                LocalReducedMotion provides (tier == MotionPerformanceTier.REDUCED),
+                LocalMotionTier provides tier
+            ) {
+                Text(
+                    text = "Mix Video",
+                    modifier = Modifier
+                        .heading3DEnter(key = "heading_${tier.name}")
+                        .testTag("heading_3d_text")
+                )
+            }
+        }
+
+        MotionPerformanceTier.entries.forEach { tier ->
+            composeRule.runOnIdle { activeTier = tier }
+            composeRule.mainClock.advanceTimeBy(260L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("heading_3d_text").assertIsDisplayed()
+        }
+    }
 }

@@ -46,7 +46,7 @@ class MainActivityStartupLaunchTest {
     }
 
     @Test
-    fun `MainActivity renders native splash on Frame 0 before Compose mounts and dismisses after 1800ms`() {
+    fun `MainActivity renders native splash on Frame 0 before Compose mounts and dismisses after 4000ms`() {
         Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             val activity = controller.create().start().resume().get()
             val decorView = activity.window.decorView
@@ -61,7 +61,7 @@ class MainActivityStartupLaunchTest {
             val title = overlay.findViewWithTag<TextView>("instant_splash_title")
             val canvas = overlay.findViewWithTag<View>("instant_splash_energy_canvas")
             val badge = overlay.findViewWithTag<View>("instant_splash_logo_icon")
-            assertEquals("MIX VIDEO", title.text.toString())
+            assertEquals("Mix Video", title.text.toString())
             assertNotNull(canvas)
             assertNotNull(badge)
 
@@ -89,15 +89,15 @@ class MainActivityStartupLaunchTest {
             // Advance past 170ms post-frame-0 delay: Compose mounts silently underneath splash
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
             assertTrue("Compose should mount quietly behind native splash after Frame 0", activity.isComposeMountedForTest)
-            assertNotNull("Native splash must remain visible while 1.8s animation runs", decorView.findViewWithTag<View>("instant_splash_overlay"))
+            assertNotNull("Native splash must remain visible while 4s animation runs", decorView.findViewWithTag<View>("instant_splash_overlay"))
 
-            // Still visible before 1800ms completes (250 + 1300 = 1550ms)
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1300))
-            assertNotNull("Native splash must remain active until 1800ms completes", decorView.findViewWithTag<View>("instant_splash_overlay"))
+            // Still visible before 4000ms completes (250 + 3500 = 3750ms)
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3500))
+            assertNotNull("Native splash must remain active until 4000ms completes", decorView.findViewWithTag<View>("instant_splash_overlay"))
 
-            // Advance past 1800ms + 240ms smooth fade-out
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700))
-            assertNull("Native splash must be dismissed cleanly after 1800ms + fade-out", decorView.findViewWithTag<View>("instant_splash_overlay"))
+            // Advance past 4000ms + 260ms smooth fade-out
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+            assertNull("Native splash must be dismissed cleanly after 4000ms + fade-out", decorView.findViewWithTag<View>("instant_splash_overlay"))
 
             controller.pause().stop()
         }

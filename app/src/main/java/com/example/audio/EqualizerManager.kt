@@ -13,7 +13,38 @@ object EqualizerManager {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var currentPreset: String = AppPreferences.DEFAULT_EQUALIZER
+    private var lastAppliedPreset: String? = null
     private var lastAppliedTenBandState: AudioEqualizerState? = null
+    private var cachedNumBands: Int = 0
+    private var cachedMinRange: Short = 0
+    private var cachedMaxRange: Short = 0
+    private var cachedCenterFreqs: IntArray? = null
+    internal var hardwareQueryCount: Int = 0
+        private set
+    internal var hardwareApplyCount: Int = 0
+        private set
+
+    private fun isFlatPreset(preset: String): Boolean =
+        preset == "Flat / Neutral"
+
+    private fun isFlatState(state: AudioEqualizerState): Boolean =
+        state.bassBoost <= 0 &&
+            kotlin.math.abs(state.treble) < 0.01f &&
+            state.bandLevelsDb.all { kotlin.math.abs(it) < 0.01f }
+
+    private fun ensureHardwareParamsCached(eq: Equalizer) {
+        if (cachedNumBands > 0 && cachedCenterFreqs != null) return
+        val numBands = eq.numberOfBands.toInt()
+        if (numBands <= 0) return
+        val range = eq.bandLevelRange
+        cachedNumBands = numBands
+        cachedMinRange = range[0]
+        cachedMaxRange = range[1]
+        cachedCenterFreqs = IntArray(numBands) { idx ->
+            runCatching { eq.getCenterFreq(idx.toShort()) }.getOrDefault(1_000_000)
+        }
+        hardwareQueryCount++
+    }
 
     fun currentPresetName(): String = currentPreset
 
@@ -22,17 +53,35 @@ object EqualizerManager {
         if (sessionId <= 0) return
         currentPreset = preset
 
-        if (currentSessionId == sessionId && equalizer != null) {
-            applyPreset(preset)
+        if (currentSessionId == sessionId) {
+            if (equalizer != null) {
+                if (lastAppliedPreset != preset) {
+                    applyPreset(preset)
+                }
+                return
+            }
+            if (isFlatPreset(preset)) {
+                lastAppliedPreset = preset
+                return
+            }
+        }
+
+        if (isFlatPreset(preset) && currentSessionId != sessionId) {
+            release()
+            currentSessionId = sessionId
+            currentPreset = preset
+            lastAppliedPreset = preset
             return
         }
 
         release()
         currentSessionId = sessionId
+        currentPreset = preset
 
         try {
             val eq = Equalizer(0, sessionId)
             equalizer = eq
+            ensureHardwareParamsCached(eq)
 
             val bb = BassBoost(0, sessionId)
             bassBoost = bb
@@ -51,23 +100,43 @@ object EqualizerManager {
     @Synchronized
     fun attachAudioSessionWithState(sessionId: Int, state: AudioEqualizerState) {
         if (sessionId <= 0) return
-        lastAppliedTenBandState = state.clamped()
-        currentPreset = state.presetName
+        val safe = state.clamped()
+        currentPreset = safe.presetName
 
-        if (currentSessionId == sessionId && equalizer != null) {
-            applyTenBandState(state)
+        if (currentSessionId == sessionId) {
+            if (lastAppliedTenBandState == safe && (equalizer != null || isFlatState(safe))) {
+                return
+            }
+            if (equalizer != null) {
+                applyTenBandState(safe)
+                return
+            }
+            if (isFlatState(safe)) {
+                lastAppliedTenBandState = safe
+                return
+            }
+        }
+
+        if (isFlatState(safe)) {
+            release()
+            currentSessionId = sessionId
+            currentPreset = safe.presetName
+            lastAppliedTenBandState = safe
             return
         }
 
         release()
         currentSessionId = sessionId
-        lastAppliedTenBandState = state.clamped()
+        currentPreset = safe.presetName
+        lastAppliedTenBandState = null
 
         try {
-            equalizer = Equalizer(0, sessionId)
+            val eq = Equalizer(0, sessionId)
+            equalizer = eq
+            ensureHardwareParamsCached(eq)
             bassBoost = BassBoost(0, sessionId)
-            applyTenBandState(state)
-            com.example.security.SafeLog.d(TAG, "Attached 10-band Equalizer to audio session (preset: ${state.presetName})")
+            applyTenBandState(safe)
+            com.example.security.SafeLog.d(TAG, "Attached 10-band Equalizer to audio session (preset: ${safe.presetName})")
         } catch (e: Exception) {
             com.example.security.SafeLog.w(TAG, "10-band Equalizer hardware attachment warning", e)
         }
@@ -81,22 +150,25 @@ object EqualizerManager {
     @Synchronized
     fun applyTenBandState(state: AudioEqualizerState) {
         val safe = state.clamped()
+        if (lastAppliedTenBandState == safe && (equalizer != null || isFlatState(safe))) {
+            currentPreset = safe.presetName
+            return
+        }
         lastAppliedTenBandState = safe
+        lastAppliedPreset = null
         currentPreset = safe.presetName
 
         val eq = equalizer ?: return
         val bb = bassBoost
 
         try {
-            val numBands = eq.numberOfBands.toInt()
+            ensureHardwareParamsCached(eq)
+            val numBands = cachedNumBands
+            val centerFreqs = cachedCenterFreqs ?: return
             if (numBands <= 0) return
-            val range = eq.bandLevelRange
-            val minRange = range[0]
-            val maxRange = range[1]
+            val minRange = cachedMinRange
+            val maxRange = cachedMaxRange
 
-            val centerFreqs = IntArray(numBands) { idx ->
-                runCatching { eq.getCenterFreq(idx.toShort()) }.getOrDefault(1_000_000)
-            }
             val mappedLevels = safe.mapToHardwareBands(
                 centerFreqsMilliHz = centerFreqs,
                 minBandLevelMb = minRange,
@@ -127,6 +199,7 @@ object EqualizerManager {
                     }
                 }
             }
+            hardwareApplyCount++
         } catch (e: Exception) {
             com.example.security.SafeLog.w(TAG, "Failed applying 10-band equalizer state", e)
         }
@@ -137,6 +210,10 @@ object EqualizerManager {
         currentPreset = preset
         val eq = equalizer
         if (eq == null) {
+            if (isFlatPreset(preset)) {
+                lastAppliedPreset = preset
+                return
+            }
             val activeSession = AudioPlayerManager.activeAudioSessionId
             if (activeSession != null && activeSession > 0) {
                 attachAudioSession(activeSession, preset)
@@ -144,12 +221,19 @@ object EqualizerManager {
             }
             return
         }
+        if (lastAppliedPreset == preset && lastAppliedTenBandState == null) {
+            return
+        }
         val bb = bassBoost
 
         try {
-            val numBands = eq.numberOfBands.toInt()
-            val minRange = eq.bandLevelRange[0]
-            val maxRange = eq.bandLevelRange[1]
+            ensureHardwareParamsCached(eq)
+            val numBands = cachedNumBands
+            val minRange = cachedMinRange
+            val maxRange = cachedMaxRange
+            lastAppliedTenBandState = null
+            lastAppliedPreset = preset
+            hardwareApplyCount++
 
             when (preset) {
                 "Normal Sound" -> {
@@ -260,6 +344,11 @@ object EqualizerManager {
         }
         bassBoost = null
         currentSessionId = 0
+        lastAppliedPreset = null
         lastAppliedTenBandState = null
+        cachedNumBands = 0
+        cachedMinRange = 0
+        cachedMaxRange = 0
+        cachedCenterFreqs = null
     }
 }

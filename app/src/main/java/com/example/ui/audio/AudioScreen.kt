@@ -130,6 +130,7 @@ import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusFavorite
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.heading3DEnter
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
 import com.example.ui.theme.screen3DEnter
@@ -399,7 +400,9 @@ fun AudioScreen(
 
                     Spacer(modifier = Modifier.width(10.dp))
 
-                    Column {
+                    Column(
+                        modifier = Modifier.heading3DEnter(key = "audio_header")
+                    ) {
                         Text(
                             text = strings.audioMusic,
                             color = theme.textPrimary,

@@ -33,14 +33,16 @@ data class ActivePlaybackSnapshot(
 )
 
 object AudioPlayerManager {
-    private const val PROGRESS_SYNC_INTERVAL_MS = 5_000L
+    private const val PROGRESS_SYNC_INTERVAL_MS = 15_000L
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val eqDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var tickerJob: Job? = null
 
     private var appContext: Context? = null
     private var exoPlayerInstance: ExoPlayer? = null
     private var activePlayerListener: Player.Listener? = null
+    private var loadedQueueRef: List<AudioItem>? = null
     private var loadedQueueUris: List<String> = emptyList()
     private var consecutiveErrors: Int = 0
     private var isTransitioning: Boolean = false
@@ -114,7 +116,9 @@ object AudioPlayerManager {
             scope.launch {
                 com.example.data.preferences.AppPreferences.equalizerPreset.collect { preset ->
                     activeAudioSessionId?.let { sid ->
-                        EqualizerManager.attachAudioSession(sid, preset)
+                        launch(eqDispatcher) {
+                            EqualizerManager.attachAudioSession(sid, preset)
+                        }
                     }
                 }
             }
@@ -329,10 +333,10 @@ object AudioPlayerManager {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (exoPlayerInstance !== player) return
                 if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-                    EqualizerManager.attachAudioSession(
-                        audioSessionId,
-                        com.example.data.preferences.AppPreferences.equalizerPreset.value
-                    )
+                    val preset = com.example.data.preferences.AppPreferences.equalizerPreset.value
+                    scope.launch(eqDispatcher) {
+                        EqualizerManager.attachAudioSession(audioSessionId, preset)
+                    }
                 }
             }
 
@@ -387,10 +391,10 @@ object AudioPlayerManager {
                         _durationMs.value = resolvedDur
                         val sessionId = player.audioSessionId
                         if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
-                            EqualizerManager.attachAudioSession(
-                                sessionId,
-                                com.example.data.preferences.AppPreferences.equalizerPreset.value
-                            )
+                            val preset = com.example.data.preferences.AppPreferences.equalizerPreset.value
+                            scope.launch(eqDispatcher) {
+                                EqualizerManager.attachAudioSession(sessionId, preset)
+                            }
                         }
                         if (resolvedDur > 0L && kotlin.math.abs(resolvedDur - lastSyncedDurationMs) > 500L) {
                             syncServiceIfChanged(
@@ -449,6 +453,7 @@ object AudioPlayerManager {
         val activeQueue = _playlist.value.ifEmpty { listOf(track) }
         val startIdx = activeQueue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
         val mediaItems = activeQueue.map { MixVideoPlayerEngine.createMediaItem(it.uri, it.title) }
+        loadedQueueRef = activeQueue
         loadedQueueUris = activeQueue.map { it.uri }
 
         newPlayer.setMediaItems(mediaItems, startIdx, resumePositionMs.coerceAtLeast(0L))
@@ -515,15 +520,13 @@ object AudioPlayerManager {
 
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastPositionSyncElapsedMs >= PROGRESS_SYNC_INTERVAL_MS &&
-                            kotlin.math.abs(pos - lastSyncedPositionMs) >= 3_500L
+                            kotlin.math.abs(pos - lastSyncedPositionMs) >= 10_000L
                         ) {
-                            syncServiceIfChanged(
-                                force = true,
-                                isPlaying = true,
-                                positionMs = pos,
-                                durationMs = dur,
-                                isTransitioning = false
-                            )
+                            lastSyncedPositionMs = pos
+                            lastPositionSyncElapsedMs = now
+                            appContext?.let { ctx ->
+                                AudioPlaybackService.syncPlaybackPosition(ctx, pos, dur)
+                            }
                         }
                     }
                 }
@@ -671,7 +674,6 @@ object AudioPlayerManager {
         }
         _playlist.value = effectiveQueue
 
-        val queueUris = effectiveQueue.map { it.uri }
         val startIndex = effectiveQueue.indexOfFirst { it.uri == audio.uri }.coerceAtLeast(0)
 
         _currentAudio.value = audio
@@ -681,7 +683,10 @@ object AudioPlayerManager {
         player.repeatMode = resolveRepeatMode()
         player.shuffleModeEnabled = _isShuffle.value
 
-        if (loadedQueueUris == queueUris && player.mediaItemCount == queueUris.size) {
+        val sameQueueFastPath = loadedQueueRef === effectiveQueue && player.mediaItemCount == effectiveQueue.size
+        val queueUris = if (sameQueueFastPath) loadedQueueUris else effectiveQueue.map { it.uri }
+
+        if (sameQueueFastPath || (player.mediaItemCount == queueUris.size && loadedQueueUris == queueUris)) {
             // Fast path: seek directly inside the already-loaded ExoPlayer queue without tearing down buffers.
             player.seekToDefaultPosition(startIndex)
             if (player.playbackState == Player.STATE_IDLE) {
@@ -691,6 +696,7 @@ object AudioPlayerManager {
             // Load full playlist queue so ExoPlayer advances gaplessly on its playback thread
             // without ever hitting STATE_ENDED or dropping the foreground service between tracks.
             val mediaItems = effectiveQueue.map { MixVideoPlayerEngine.createMediaItem(it.uri, it.title) }
+            loadedQueueRef = effectiveQueue
             loadedQueueUris = queueUris
             player.setMediaItems(mediaItems, startIndex, 0L)
             player.prepare()

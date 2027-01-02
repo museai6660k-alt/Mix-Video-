@@ -482,16 +482,24 @@ fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
         MotionPerformanceTier.REDUCED -> 0
     }
     val progress = remember(key) { Animatable(0f) }
+    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
 
     LaunchedEffect(key, durationMs) {
         if (durationMs <= 0) {
             progress.snapTo(1f)
+            settled = true
         } else {
+            settled = false
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
             )
+            settled = true
         }
+    }
+
+    if (settled) {
+        return this
     }
 
     return this.graphicsLayer {
@@ -537,7 +545,8 @@ fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
 
 /**
  * Lightweight one-shot 3D perspective slide + depth transition for switching tabs, folders,
- * and full-screen routes (~140–210ms adaptive). Reaches exact resting identity cleanly.
+ * and full-screen routes (~140–210ms adaptive). Reaches exact resting identity cleanly
+ * and detaches its graphicsLayer wrapper once settled.
  */
 @Composable
 fun Modifier.screen3DEnter(
@@ -556,17 +565,25 @@ fun Modifier.screen3DEnter(
         MotionPerformanceTier.REDUCED -> 0
     }
     val progress = remember(key) { Animatable(0f) }
+    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
 
     LaunchedEffect(key, durationMs) {
         if (durationMs <= 0) {
             progress.snapTo(1f)
+            settled = true
         } else {
+            settled = false
             progress.snapTo(0f)
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
             )
+            settled = true
         }
+    }
+
+    if (settled) {
+        return this
     }
 
     val dir = if (direction >= 0) 1f else -1f
@@ -610,3 +627,221 @@ fun Modifier.screen3DEnter(
         }
     }
 }
+
+/**
+ * Lightweight one-shot GPU 3D scale + Y-axis tilt when an icon transitions active/selected state.
+ * Skips animation on initial composition and detaches its [graphicsLayer] wrapper once settled.
+ */
+@Composable
+fun Modifier.icon3DSelect(selected: Boolean): Modifier {
+    val tier = LocalMotionTier.current
+    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
+        return this
+    }
+
+    val durationMs = when (tier) {
+        MotionPerformanceTier.HIGH -> 185
+        MotionPerformanceTier.MID -> 155
+        MotionPerformanceTier.LOW -> 120
+        MotionPerformanceTier.REDUCED -> 0
+    }
+    var initialized by remember { mutableStateOf(false) }
+    var lastSelected by remember { mutableStateOf(selected) }
+    val progress = remember { Animatable(1f) }
+    var settled by remember { mutableStateOf(true) }
+
+    LaunchedEffect(selected, durationMs) {
+        if (!initialized) {
+            initialized = true
+            lastSelected = selected
+            return@LaunchedEffect
+        }
+        if (selected == lastSelected || durationMs <= 0) {
+            lastSelected = selected
+            return@LaunchedEffect
+        }
+        lastSelected = selected
+        settled = false
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+        )
+        settled = true
+    }
+
+    if (settled) {
+        return this
+    }
+
+    val dir = if (selected) 1f else -1f
+    return this.graphicsLayer {
+        val p = progress.value
+        if (p >= 0.999f) {
+            scaleX = 1f
+            scaleY = 1f
+            rotationY = 0f
+            return@graphicsLayer
+        }
+        val wave = kotlin.math.sin(p * kotlin.math.PI).toFloat()
+        val scaleBoost = when (tier) {
+            MotionPerformanceTier.HIGH -> 0.14f
+            MotionPerformanceTier.MID -> 0.10f
+            MotionPerformanceTier.LOW -> 0.06f
+            MotionPerformanceTier.REDUCED -> 0f
+        }
+        val scale = 1f + scaleBoost * wave
+        scaleX = scale
+        scaleY = scale
+        if (tier == MotionPerformanceTier.HIGH) {
+            cameraDistance = 12f * density
+            rotationY = dir * 14f * wave
+        } else {
+            rotationY = 0f
+        }
+    }
+}
+
+/**
+ * Lightweight one-shot GPU 3D toggle flip-tilt when a Switch changes checked state.
+ * Skips initial composition and detaches its [graphicsLayer] wrapper once settled.
+ */
+@Composable
+fun Modifier.switch3DToggle(checked: Boolean): Modifier {
+    val tier = LocalMotionTier.current
+    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
+        return this
+    }
+
+    val durationMs = when (tier) {
+        MotionPerformanceTier.HIGH -> 160
+        MotionPerformanceTier.MID -> 135
+        MotionPerformanceTier.LOW -> 105
+        MotionPerformanceTier.REDUCED -> 0
+    }
+    var initialized by remember { mutableStateOf(false) }
+    var lastChecked by remember { mutableStateOf(checked) }
+    val progress = remember { Animatable(1f) }
+    var settled by remember { mutableStateOf(true) }
+
+    LaunchedEffect(checked, durationMs) {
+        if (!initialized) {
+            initialized = true
+            lastChecked = checked
+            return@LaunchedEffect
+        }
+        if (checked == lastChecked || durationMs <= 0) {
+            lastChecked = checked
+            return@LaunchedEffect
+        }
+        lastChecked = checked
+        settled = false
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+        )
+        settled = true
+    }
+
+    if (settled) {
+        return this
+    }
+
+    val dir = if (checked) 1f else -1f
+    return this.graphicsLayer {
+        val p = progress.value
+        if (p >= 0.999f) {
+            scaleX = 1f
+            scaleY = 1f
+            rotationY = 0f
+            return@graphicsLayer
+        }
+        val wave = kotlin.math.sin(p * kotlin.math.PI).toFloat()
+        val scale = 1f + (if (tier == MotionPerformanceTier.LOW) 0.03f else 0.055f) * wave
+        scaleX = scale
+        scaleY = scale
+        when (tier) {
+            MotionPerformanceTier.HIGH -> {
+                cameraDistance = 12f * density
+                rotationY = dir * 10f * wave
+            }
+            MotionPerformanceTier.MID -> {
+                cameraDistance = 12f * density
+                rotationY = dir * 5f * wave
+            }
+            MotionPerformanceTier.LOW, MotionPerformanceTier.REDUCED -> {
+                rotationY = 0f
+            }
+        }
+    }
+}
+
+/**
+ * Subtle one-shot GPU 3D lift + fade entrance for top-level screen headings.
+ * Reaches exact resting identity cleanly and detaches its [graphicsLayer] once settled.
+ */
+@Composable
+fun Modifier.heading3DEnter(key: Any = Unit): Modifier {
+    val tier = LocalMotionTier.current
+    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
+        return this
+    }
+
+    val durationMs = when (tier) {
+        MotionPerformanceTier.HIGH -> 200
+        MotionPerformanceTier.MID -> 170
+        MotionPerformanceTier.LOW -> 130
+        MotionPerformanceTier.REDUCED -> 0
+    }
+    val progress = remember(key) { Animatable(0f) }
+    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
+
+    LaunchedEffect(key, durationMs) {
+        if (durationMs <= 0) {
+            progress.snapTo(1f)
+            settled = true
+        } else {
+            settled = false
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+            )
+            settled = true
+        }
+    }
+
+    if (settled) {
+        return this
+    }
+
+    return this.graphicsLayer {
+        val p = progress.value
+        if (p >= 0.999f) {
+            alpha = 1f
+            rotationX = 0f
+            translationY = 0f
+            return@graphicsLayer
+        }
+        val inv = 1f - p
+        alpha = (0.25f + 0.75f * p).coerceIn(0f, 1f)
+        when (tier) {
+            MotionPerformanceTier.HIGH -> {
+                cameraDistance = 14f * density
+                rotationX = 8f * inv
+                translationY = inv * 6.dp.toPx()
+            }
+            MotionPerformanceTier.MID -> {
+                rotationX = 0f
+                translationY = inv * 4.dp.toPx()
+            }
+            MotionPerformanceTier.LOW -> {
+                rotationX = 0f
+                translationY = inv * 2.5.dp.toPx()
+            }
+            MotionPerformanceTier.REDUCED -> Unit
+        }
+    }
+}
+

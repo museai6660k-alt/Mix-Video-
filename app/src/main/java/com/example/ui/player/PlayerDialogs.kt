@@ -74,6 +74,7 @@ import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.appFontFamilyFor
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
+import com.example.ui.theme.switch3DToggle
 import kotlin.math.roundToInt
 
 val PlayerPanelBackgroundColor = Color(0x99000000)
@@ -495,6 +496,7 @@ fun MoreOptionsBottomSheet(
                     onCheckedChange = onToggleLoop,
                     modifier = Modifier
                         .press3D(style = Press3DStyle.ICON)
+                        .switch3DToggle(checked = isLooping)
                         .testTag("player_setting_loop_switch"),
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,

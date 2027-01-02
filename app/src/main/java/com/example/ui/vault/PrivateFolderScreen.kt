@@ -1435,6 +1435,51 @@ fun PrivateFolderScreen(
                                 }
                             }
                         } else {
+                            val loadVaultThumbnail: suspend (VaultMediaItem) -> androidx.compose.ui.graphics.ImageBitmap? =
+                                remember(vaultManager, thumbnailCache, failedThumbnailKeys, inFlightThumbnails) {
+                                    { target ->
+                                        val cached = thumbnailCache.get(target.id)
+                                        if (cached != null) {
+                                            cached
+                                        } else {
+                                            val thumbKey = "${target.id}:${target.thumbnailFileName}"
+                                            if (target.thumbnailFileName.isBlank() || failedThumbnailKeys.contains(thumbKey)) {
+                                                null
+                                            } else {
+                                                var isOwner = false
+                                                val deferred = inFlightThumbnails.computeIfAbsent(thumbKey) {
+                                                    isOwner = true
+                                                    CompletableDeferred()
+                                                }
+                                                if (!isOwner) {
+                                                    deferred.await()
+                                                } else {
+                                                    try {
+                                                        val loaded = withContext(Dispatchers.IO) {
+                                                            thumbnailSemaphore.withPermit {
+                                                                thumbnailCache.get(target.id)
+                                                                    ?: vaultManager.loadEncryptedThumbnailBitmap(target)?.asImageBitmap()?.also { bmp ->
+                                                                        thumbnailCache.put(target.id, bmp)
+                                                                    }
+                                                            }
+                                                        }
+                                                        if (loaded == null) {
+                                                            failedThumbnailKeys.add(thumbKey)
+                                                        }
+                                                        deferred.complete(loaded)
+                                                        loaded
+                                                    } catch (t: Throwable) {
+                                                        deferred.complete(null)
+                                                        if (t is CancellationException) throw t
+                                                        null
+                                                    } finally {
+                                                        inFlightThumbnails.remove(thumbKey, deferred)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1452,48 +1497,7 @@ fun PrivateFolderScreen(
                                         cachedThumbnail = if (item.isVideo) thumbnailCache.get(item.id) else null,
                                         isSelectionMode = isSelectionMode,
                                         isSelected = item.id in selectedItemIds,
-                                        loadThumbnail = { target ->
-                                            val cached = thumbnailCache.get(target.id)
-                                            if (cached != null) {
-                                                cached
-                                            } else {
-                                                val thumbKey = "${target.id}:${target.thumbnailFileName}"
-                                                if (target.thumbnailFileName.isBlank() || failedThumbnailKeys.contains(thumbKey)) {
-                                                    null
-                                                } else {
-                                                    var isOwner = false
-                                                    val deferred = inFlightThumbnails.computeIfAbsent(thumbKey) {
-                                                        isOwner = true
-                                                        CompletableDeferred()
-                                                    }
-                                                    if (!isOwner) {
-                                                        deferred.await()
-                                                    } else {
-                                                        try {
-                                                            val loaded = withContext(Dispatchers.IO) {
-                                                                thumbnailSemaphore.withPermit {
-                                                                    thumbnailCache.get(target.id)
-                                                                        ?: vaultManager.loadEncryptedThumbnailBitmap(target)?.asImageBitmap()?.also { bmp ->
-                                                                            thumbnailCache.put(target.id, bmp)
-                                                                        }
-                                                                }
-                                                            }
-                                                            if (loaded == null) {
-                                                                failedThumbnailKeys.add(thumbKey)
-                                                            }
-                                                            deferred.complete(loaded)
-                                                            loaded
-                                                        } catch (t: Throwable) {
-                                                            deferred.complete(null)
-                                                            if (t is CancellationException) throw t
-                                                            null
-                                                        } finally {
-                                                            inFlightThumbnails.remove(thumbKey, deferred)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
+                                        loadThumbnail = loadVaultThumbnail,
                                         onPlay = {
                                             if (isSelectionMode) {
                                                 toggleSelection(item)

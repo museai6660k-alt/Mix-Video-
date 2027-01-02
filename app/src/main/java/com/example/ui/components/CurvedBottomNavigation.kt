@@ -51,6 +51,7 @@ import com.example.ui.theme.LocalAppFontWeight
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.MixBlue
 import com.example.ui.theme.Press3DStyle
+import com.example.ui.theme.icon3DSelect
 import com.example.ui.theme.press3D
 
 enum class NavigationTab(
@@ -170,7 +171,9 @@ fun CurvedBottomNavigation(
                             imageVector = if (isSelected) tab.filledIcon else tab.outlinedIcon,
                             contentDescription = tabTitle,
                             tint = activeOrInactiveColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier
+                                .size(20.dp)
+                                .icon3DSelect(selected = isSelected)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(

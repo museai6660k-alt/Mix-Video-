@@ -101,7 +101,7 @@ object ThumbnailManager {
         targetHeight: Int = 144
     ): Bitmap? {
         // Fast path: memory cache hit or known unreadable URI
-        memoryCache.get(uriString)?.let { return it }
+        memoryCache.get(uriString)?.takeIf { !it.isRecycled }?.let { return it }
         if (failedKeys.contains(uriString)) return null
 
         val newDeferred = CompletableDeferred<Bitmap?>()
@@ -115,7 +115,7 @@ object ThumbnailManager {
         val result = try {
             withContext(Dispatchers.IO) {
                 decodeSemaphore.withPermit {
-                    memoryCache.get(uriString)?.let { return@withPermit it }
+                    memoryCache.get(uriString)?.takeIf { !it.isRecycled }?.let { return@withPermit it }
                     var bitmap: Bitmap? = null
                     try {
                         val uri = Uri.parse(uriString)

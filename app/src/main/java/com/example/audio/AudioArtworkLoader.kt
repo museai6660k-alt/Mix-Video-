@@ -40,11 +40,13 @@ object AudioArtworkLoader {
 
     const val TARGET_ARTWORK_SIZE_PX = 512
 
-    // Bounded 6 MB artwork cache (~6 full 512x512 ARGB_8888 covers max)
-    private const val MAX_CACHE_BYTES = 6 * 1024 * 1024
+    // Adaptive 8-16 MB artwork cache (~8 to 16 full 512x512 ARGB_8888 covers) to prevent LRU thrashing
+    private val maxCacheBytes: Int = (Runtime.getRuntime().maxMemory() / 24L)
+        .coerceIn(8L * 1024L * 1024L, 16L * 1024L * 1024L)
+        .toInt()
     private const val MAX_NEGATIVE_CACHE_SIZE = 512
 
-    private val memoryCache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+    private val memoryCache = object : LruCache<String, Bitmap>(maxCacheBytes) {
         override fun sizeOf(key: String, bitmap: Bitmap): Int = bitmap.byteCount
     }
 
@@ -416,7 +418,7 @@ object AudioArtworkLoader {
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
-            memoryCache.trimToSize(MAX_CACHE_BYTES / 2)
+            memoryCache.trimToSize(maxCacheBytes / 2)
         }
     }
 

@@ -129,6 +129,7 @@ import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.appFontFamilyFor
+import com.example.ui.theme.heading3DEnter
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
 import com.example.ui.theme.screen3DEnter
@@ -1239,7 +1240,10 @@ private fun TopBrandingBar(
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            Column(verticalArrangement = Arrangement.Center) {
+            Column(
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.heading3DEnter(key = "home_header")
+            ) {
                 Text(
                     text = strings.appName,
                     color = theme.textPrimary,
