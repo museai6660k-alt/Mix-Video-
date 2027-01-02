@@ -107,7 +107,7 @@ class AudioViewModel(application: Application) : AndroidViewModel(application) {
         }
         list
     }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, _rawAudios.value)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _rawAudios.value)
 
     init {
         viewModelScope.launch {

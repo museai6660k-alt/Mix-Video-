@@ -768,26 +768,35 @@ internal fun VaultVideoPlayerDialog(
         }
     }
 
-    // Position ticker for ExoPlayer
+    // Position ticker for ExoPlayer (skips unchanged writes and slows down when paused)
     LaunchedEffect(exoPlayer, isUsingLibVlc) {
         while (!isUsingLibVlc) {
-            val resolvedPos = seekCoordinator.resolveDisplayPosition(exoPlayer.currentPosition.coerceAtLeast(0L))
-            val abState = latestABRepeatState
-            if (!isVaultScrubbing && abState.shouldLoopAt(resolvedPos)) {
-                val now = SystemClock.uptimeMillis()
-                if (now - lastAbLoopSeekAtMs[0] >= 400L) {
-                    lastAbLoopSeekAtMs[0] = now
-                    val pointA = abState.pointAMs!!
-                    activeSeekTo(pointA)
-                    currentPositionMs = pointA
+            val playing = exoPlayer.isPlaying
+            if (playing || currentPositionMs == 0L) {
+                val resolvedPos = seekCoordinator.resolveDisplayPosition(exoPlayer.currentPosition.coerceAtLeast(0L))
+                val abState = latestABRepeatState
+                if (!isVaultScrubbing && abState.shouldLoopAt(resolvedPos)) {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastAbLoopSeekAtMs[0] >= 400L) {
+                        lastAbLoopSeekAtMs[0] = now
+                        val pointA = abState.pointAMs!!
+                        activeSeekTo(pointA)
+                        if (currentPositionMs != pointA) currentPositionMs = pointA
+                    }
+                } else if (currentPositionMs != resolvedPos) {
+                    currentPositionMs = resolvedPos
                 }
-            } else {
-                currentPositionMs = resolvedPos
+                val dur = exoPlayer.duration
+                if (dur > 0L && dur != C.TIME_UNSET && durationMs != dur) durationMs = dur
+                val nextBuf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                if (bufferedPositionMs != nextBuf) bufferedPositionMs = nextBuf
             }
-            val dur = exoPlayer.duration
-            if (dur > 0L && dur != C.TIME_UNSET) durationMs = dur
-            bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            delay(if (subtitlesEnabled && activeExternalSubtitleSelected) 120L else 250L)
+            val nextDelay = when {
+                !playing -> 500L
+                subtitlesEnabled && activeExternalSubtitleSelected -> 180L
+                else -> 250L
+            }
+            delay(nextDelay)
         }
     }
 

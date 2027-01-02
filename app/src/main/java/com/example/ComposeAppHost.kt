@@ -514,16 +514,18 @@ private fun MainAppContent(
         }
     }
 
-    // Pre-warm Audio and Me tab compositions right after frame 0 (while the opening
-    // splash overlay is still visible) so all 3 tabs are ready before the very first tap
-    // without blocking startup rendering or decoding offscreen media thumbnails.
+    // Pre-warm Audio and Me tab compositions during the calm hold of the splash overlay
+    // (after HomeScreen finishes frame-0 setup) so tab switches stay instant without
+    // contending with cold-start rendering or initial MediaStore queries.
     val isMainShellActive = activeVideo == null && !showPrivateFolder
     LaunchedEffect(isMainShellActive) {
         if (isMainShellActive && (NavigationTab.AUDIO !in visitedTabs || NavigationTab.ME !in visitedTabs)) {
+            kotlinx.coroutines.delay(900L)
             repeat(4) { withFrameNanos {} }
             if (NavigationTab.AUDIO !in visitedTabs) {
                 visitedTabs = visitedTabs + NavigationTab.AUDIO
             }
+            kotlinx.coroutines.delay(300L)
             repeat(4) { withFrameNanos {} }
             if (NavigationTab.ME !in visitedTabs) {
                 visitedTabs = visitedTabs + NavigationTab.ME
@@ -656,14 +658,10 @@ private fun MainAppContent(
                     visitedTabs.forEach { tab ->
                         key(tab) {
                             val isActive = tab == selectedTab
-                            val tabAnimModifier = if (isActive && tabSwitchNonce > 0) {
-                                Modifier.screen3DEnter(
-                                    key = tab to tabSwitchNonce,
-                                    direction = tabDirection
-                                )
-                            } else {
-                                Modifier
-                            }
+                            val tabAnimModifier = Modifier.screen3DEnter(
+                                key = if (isActive && tabSwitchNonce > 0) tab to tabSwitchNonce else null,
+                                direction = tabDirection
+                            )
                             InstantTabPane(
                                 isActive = isActive,
                                 modifier = tabAnimModifier

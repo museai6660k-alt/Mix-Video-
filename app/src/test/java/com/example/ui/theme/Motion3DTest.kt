@@ -444,4 +444,99 @@ class Motion3DTest {
             composeRule.onNodeWithTag("heading_3d_text").assertIsDisplayed()
         }
     }
+
+    @Test
+    fun `screen3DEnter with null key stays immediately idle without animation`() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReducedMotion provides false,
+                LocalMotionTier provides MotionPerformanceTier.HIGH
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(160.dp)
+                        .screen3DEnter(key = null, direction = 1)
+                        .testTag("screen_enter_idle")
+                ) {
+                    Text("Idle Pane")
+                }
+            }
+        }
+
+        // Displayed immediately without advancing animation clock
+        composeRule.onNodeWithTag("screen_enter_idle").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun `press3D CARD keeps instant tap dispatch and cancels cleanly on drag`() {
+        var clicks = 0
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReducedMotion provides false,
+                LocalMotionTier provides MotionPerformanceTier.HIGH
+            ) {
+                Column(
+                    modifier = Modifier
+                        .size(width = 160.dp, height = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 160.dp, height = 72.dp)
+                            .press3D(style = Press3DStyle.CARD)
+                            .combinedClickable(onClick = { clicks++ })
+                            .testTag("card_item")
+                    ) {
+                        Text("Video Row")
+                    }
+                    Box(modifier = Modifier.size(400.dp))
+                }
+            }
+        }
+
+        // Immediate tap (< SCROLLABLE_PRESS_DELAY_MS) must still click reliably
+        composeRule.onNodeWithTag("card_item").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clicks)
+
+        // Scroll drag past touch slop must not trigger click
+        composeRule.onNodeWithTag("card_item").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -140f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun `panel3DEnter replays cleanly on key change`() {
+        var keyCounter by mutableStateOf(0)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReducedMotion provides false,
+                LocalMotionTier provides MotionPerformanceTier.HIGH
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(140.dp)
+                        .panel3DEnter(key = keyCounter)
+                        .testTag("panel_key_replay")
+                ) {
+                    Text("Menu $keyCounter")
+                }
+            }
+        }
+
+        composeRule.mainClock.advanceTimeBy(220L)
+        composeRule.onNodeWithTag("panel_key_replay").assertIsDisplayed()
+
+        composeRule.runOnUiThread { keyCounter = 1 }
+        composeRule.mainClock.advanceTimeBy(220L)
+        composeRule.onNodeWithTag("panel_key_replay").assertIsDisplayed()
+    }
 }
+

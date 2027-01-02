@@ -129,7 +129,6 @@ import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.appFontFamilyFor
-import com.example.ui.theme.heading3DEnter
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
 import com.example.ui.theme.screen3DEnter
@@ -640,27 +639,23 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .testTag("home_pull_to_refresh")
             ) {
-            var prevFolderPath by remember { mutableStateOf(selectedFolder?.path) }
-            var folderTransitionNonce by remember { mutableStateOf(0) }
-            var folderDirection by remember { mutableStateOf(1) }
             val currentFolderPath = selectedFolder?.path
-            if (currentFolderPath != prevFolderPath) {
-                folderDirection = if (currentFolderPath != null) 1 else -1
-                folderTransitionNonce++
-                prevFolderPath = currentFolderPath
+            var prevFolderPath by remember { mutableStateOf(currentFolderPath) }
+            var folderTransitionNonce by remember { mutableIntStateOf(0) }
+            var folderDirection by remember { mutableIntStateOf(1) }
+            LaunchedEffect(currentFolderPath) {
+                if (currentFolderPath != prevFolderPath) {
+                    folderDirection = if (currentFolderPath != null) 1 else -1
+                    folderTransitionNonce++
+                    prevFolderPath = currentFolderPath
+                }
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (folderTransitionNonce > 0) {
-                            Modifier.screen3DEnter(
-                                key = (currentFolderPath ?: "root") to folderTransitionNonce,
-                                direction = folderDirection
-                            )
-                        } else {
-                            Modifier
-                        }
+                    .screen3DEnter(
+                        key = if (folderTransitionNonce > 0) (currentFolderPath ?: "root") to folderTransitionNonce else null,
+                        direction = folderDirection
                     )
             ) {
             if (isLoading && rawVideos.isEmpty()) {
@@ -1241,8 +1236,7 @@ private fun TopBrandingBar(
             Spacer(modifier = Modifier.width(10.dp))
 
             Column(
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.heading3DEnter(key = "home_header")
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = strings.appName,

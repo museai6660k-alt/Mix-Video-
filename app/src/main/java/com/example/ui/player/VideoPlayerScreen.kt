@@ -865,8 +865,6 @@ fun VideoPlayerScreen(
     val latestCurrentVideo by rememberUpdatedState(currentVideo)
     val latestIsUsingLibVlc by rememberUpdatedState(isUsingLibVlc)
     val latestVlcController by rememberUpdatedState(vlcController)
-    val latestCurrentPositionMs by rememberUpdatedState(currentPositionMs)
-    val latestDurationMs by rememberUpdatedState(durationMs)
     val latestIsVideoEnded by rememberUpdatedState(isVideoEnded)
     val latestActivePlayerView by rememberUpdatedState(activePlayerView)
     val latestActiveVlcLayout by rememberUpdatedState(activeVlcLayout)
@@ -949,18 +947,8 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Keep SleepTimer synced with external subtitle cues or screen wake state
-    LaunchedEffect(subtitlesEnabled, activeExternalSubtitleSelected, externalSubtitleDoc, isPlaying) {
-        if (subtitlesEnabled && activeExternalSubtitleSelected && externalSubtitleDoc != null) {
-            while (true) {
-                val nextPos = seekCoordinator.resolveDisplayPosition(activeCurrentPositionMs())
-                if (currentPositionMs != nextPos) {
-                    currentPositionMs = nextPos
-                }
-                delay(if (isPlaying) 250L else 500L)
-            }
-        }
-    }
+    // External subtitle position cadence is merged into the single stable ticker loop below
+    // to eliminate duplicate 250ms polling coroutines during playback.
 
     // Handle screen turn-off while in PiP or foreground playback so Headphone x Square behaves cleanly
     DisposableEffect(context, exoPlayer) {
@@ -979,8 +967,8 @@ fun VideoPlayerScreen(
                             usingVlc = usingVlc,
                             vlc = vlc,
                             playingNow = true,
-                            posMs = if (usingVlc) vlc?.currentPositionMs ?: latestCurrentPositionMs else exoPlayer.currentPosition,
-                            durMs = if (usingVlc) vlc?.durationMs ?: latestDurationMs else exoPlayer.duration.coerceAtLeast(0L)
+                            posMs = if (usingVlc) vlc?.currentPositionMs ?: currentPositionMs else exoPlayer.currentPosition,
+                            durMs = if (usingVlc) vlc?.durationMs ?: durationMs else exoPlayer.duration.coerceAtLeast(0L)
                         )
                     }
                 } else if (currentlyInPip) {
@@ -1050,8 +1038,8 @@ fun VideoPlayerScreen(
                                         usingVlc = usingVlc,
                                         vlc = vlc,
                                         playingNow = true,
-                                        posMs = if (usingVlc) vlc?.currentPositionMs ?: latestCurrentPositionMs else exoPlayer.currentPosition,
-                                        durMs = if (usingVlc) vlc?.durationMs ?: latestDurationMs else exoPlayer.duration.coerceAtLeast(0L)
+                                        posMs = if (usingVlc) vlc?.currentPositionMs ?: currentPositionMs else exoPlayer.currentPosition,
+                                        durMs = if (usingVlc) vlc?.durationMs ?: durationMs else exoPlayer.duration.coerceAtLeast(0L)
                                     )
                                 } else if (!latestBackgroundAudioActive) {
                                     if (usingVlc) vlc?.pause() else if (exoPlayer.isPlaying || exoPlayer.playWhenReady) exoPlayer.pause()
@@ -1069,8 +1057,8 @@ fun VideoPlayerScreen(
                                     usingVlc = usingVlc,
                                     vlc = vlc,
                                     playingNow = true,
-                                    posMs = if (usingVlc) vlc?.currentPositionMs ?: latestCurrentPositionMs else exoPlayer.currentPosition,
-                                    durMs = if (usingVlc) vlc?.durationMs ?: latestDurationMs else exoPlayer.duration.coerceAtLeast(0L)
+                                    posMs = if (usingVlc) vlc?.currentPositionMs ?: currentPositionMs else exoPlayer.currentPosition,
+                                    durMs = if (usingVlc) vlc?.durationMs ?: durationMs else exoPlayer.duration.coerceAtLeast(0L)
                                 )
                             }
                         }
@@ -1086,7 +1074,7 @@ fun VideoPlayerScreen(
                             }
                             val pos = when {
                                 latestIsVideoEnded -> 0L
-                                usingVlc -> vlc?.currentPositionMs ?: latestCurrentPositionMs
+                                usingVlc -> vlc?.currentPositionMs ?: currentPositionMs
                                 exoPlayer.playbackState == Player.STATE_ENDED -> 0L
                                 else -> exoPlayer.currentPosition
                             }
@@ -1345,8 +1333,8 @@ fun VideoPlayerScreen(
                     usingVlc = usingVlc,
                     vlc = vlc,
                     playingNow = if (usingVlc) vlc?.isPlaying == true else (exoPlayer.isPlaying || exoPlayer.playWhenReady),
-                    posMs = if (usingVlc) vlc?.currentPositionMs ?: latestCurrentPositionMs else exoPlayer.currentPosition,
-                    durMs = if (usingVlc) vlc?.durationMs ?: latestDurationMs else exoPlayer.duration.coerceAtLeast(0L)
+                    posMs = if (usingVlc) vlc?.currentPositionMs ?: currentPositionMs else exoPlayer.currentPosition,
+                    durMs = if (usingVlc) vlc?.durationMs ?: durationMs else exoPlayer.duration.coerceAtLeast(0L)
                 )
             } else {
                 if (usingVlc) {
@@ -1356,7 +1344,7 @@ fun VideoPlayerScreen(
                 }
                 val pos = when {
                     latestIsVideoEnded -> 0L
-                    usingVlc -> vlc?.currentPositionMs ?: latestCurrentPositionMs
+                    usingVlc -> vlc?.currentPositionMs ?: currentPositionMs
                     exoPlayer.playbackState == Player.STATE_ENDED -> 0L
                     else -> exoPlayer.currentPosition
                 }
@@ -1583,9 +1571,13 @@ fun VideoPlayerScreen(
 
     // Update current position ticker: single stable coroutine (never cancelled/restarted on tap)
     val latestControlsVisibleForTicker by rememberUpdatedState(controlsVisible)
+    val latestExtSubActiveForTicker by rememberUpdatedState(
+        subtitlesEnabled && activeExternalSubtitleSelected && externalSubtitleDoc != null
+    )
     LaunchedEffect(exoPlayer, isUsingLibVlc) {
-        if (!isUsingLibVlc) {
-            while (true) {
+        while (true) {
+            val extSubActive = latestExtSubActiveForTicker
+            if (!isUsingLibVlc) {
                 if (exoPlayer.isPlaying) {
                     val nextPos = seekCoordinator.resolveDisplayPosition(exoPlayer.currentPosition)
                     val abState = latestABRepeatState
@@ -1609,8 +1601,13 @@ fun VideoPlayerScreen(
                         bufferedPositionMs = nextBuf
                     }
                 }
-                delay(if (latestControlsVisibleForTicker) 250L else 1000L)
+            } else if (extSubActive && activeIsPlaying()) {
+                val nextPos = seekCoordinator.resolveDisplayPosition(activeCurrentPositionMs())
+                if (currentPositionMs != nextPos) {
+                    currentPositionMs = nextPos
+                }
             }
+            delay(if (latestControlsVisibleForTicker || extSubActive) 250L else 1000L)
         }
     }
 

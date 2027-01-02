@@ -10,7 +10,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -33,6 +31,7 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateMeasurement
 import androidx.compose.ui.node.invalidatePlacement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val SmoothDecelEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -56,6 +56,11 @@ private val ReleaseSpringHighSpec = spring<Float>(
 )
 private val ReleaseSpringMidSpec = tween<Float>(durationMillis = 120, easing = SmoothDecelEasing)
 private val ReleaseLowSpec = tween<Float>(durationMillis = 85, easing = SmoothDecelEasing)
+
+// Brief delay before promoting scrollable list/menu rows to a hardware graphicsLayer on ACTION_DOWN,
+// eliminating Animatable + RenderNode layer churn at the start of every scroll swipe while preserving
+// instant click dispatch and smooth press feedback on intentional taps/holds.
+internal const val SCROLLABLE_PRESS_DELAY_MS = 52L
 
 /**
  * Hardware-adaptive motion fidelity tier.
@@ -102,7 +107,10 @@ object DeviceMotionProfile {
         return MotionPerformanceTier.HIGH
     }
 
-    fun resolve(context: Context, isReducedMotion: Boolean = readReducedMotionSetting(context)): MotionPerformanceTier {
+    fun resolve(
+        context: Context,
+        isReducedMotion: Boolean = readReducedMotionSetting(context)
+    ): MotionPerformanceTier {
         if (isReducedMotion) return MotionPerformanceTier.REDUCED
         val am = try {
             context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -198,12 +206,15 @@ fun themeMotionSpotColor(theme: AppThemeColors): Color =
 /**
  * Applies a zero-allocation-at-rest, non-consuming, GPU-only 3D press & spring-release animation.
  *
- * - Implemented as a pure [ModifierNodeElement] so lazy lists and buttons incur zero slot-table,
- *   coroutine, or `Animatable` overhead while idle or scrolling.
- * - Observes pointer events on [PointerEventPass.Initial] without calling `consume()`,
- *   preserving immediate click, long-click, scroll, slider drag, ripple, and test behavior.
- * - Scales 3D perspective (`rotationX` + `cameraDistance`), shadow elevation, and spring physics
- *   automatically according to [LocalMotionTier] and [LocalReducedMotion].
+ * Performance guarantees:
+ * - Pure [ModifierNodeElement] (zero slot-table, coroutine, or `Animatable` overhead while idle).
+ * - Checks pointer-down BEFORE reading any CompositionLocal so scroll frames incur near-zero cost.
+ * - Guards [LocalMotionTier] lookup in `measure()` behind `shadowShape != null && restingElevation > 0.dp`
+ *   so resting buttons and list rows never perform per-pass CompositionLocal reads.
+ * - Uses a brief [SCROLLABLE_PRESS_DELAY_MS] confirmation delay on [Press3DStyle.CARD] and
+ *   [Press3DStyle.MENU_ITEM] so scroll swipes never allocate `Animatable` or promote list cards
+ *   to hardware layers before touch slop is exceeded.
+ * - Detaches its `placeWithLayer` wrapper via `invalidateMeasurement()` when returning to rest.
  */
 fun Modifier.press3D(
     style: Press3DStyle = Press3DStyle.BUTTON,
@@ -269,7 +280,10 @@ private class Press3DNode(
     private var progress: Float = 0f
     private var tiltDirection: Float = -0.8f
     private var activePointerId: PointerId? = null
+    private var activePressTier: MotionPerformanceTier = MotionPerformanceTier.HIGH
+    private var activeTouchSlopSq: Float = 0f
     private var downPosition: Offset = Offset.Zero
+    private var hasActiveLayer: Boolean = false
     private var animatable: Animatable<Float, *>? = null
     private var animJob: Job? = null
 
@@ -288,8 +302,10 @@ private class Press3DNode(
         this.pressedElevation = pressedElevation
         if (wasEnabled && !enabled) {
             activePointerId = null
+            animJob?.cancel()
+            animJob = null
             if (progress > 0f) {
-                animateProgress(target = 0f, tier = MotionPerformanceTier.LOW)
+                animateProgress(target = 0f, tier = MotionPerformanceTier.LOW, delayMs = 0L)
             }
         }
     }
@@ -299,14 +315,19 @@ private class Press3DNode(
         animJob = null
         activePointerId = null
         progress = 0f
+        hasActiveLayer = false
         animatable = null
     }
 
     override fun onCancelPointerInput() {
-        if (activePointerId != null || progress > 0f) {
+        if (activePointerId != null || animJob != null || progress > 0f) {
             activePointerId = null
-            val tier = if (isAttached) currentValueOf(LocalMotionTier) else MotionPerformanceTier.LOW
-            animateProgress(target = 0f, tier = tier)
+            if (progress <= 0.0005f) {
+                animJob?.cancel()
+                animJob = null
+                return
+            }
+            animateProgress(target = 0f, tier = activePressTier, delayMs = 0L)
         }
     }
 
@@ -316,56 +337,72 @@ private class Press3DNode(
         bounds: IntSize
     ) {
         if (pass != PointerEventPass.Initial || !enabled || !isAttached) return
-        val reduced = currentValueOf(LocalReducedMotion)
-        val tier = currentValueOf(LocalMotionTier)
-        if (reduced || tier == MotionPerformanceTier.REDUCED) {
-            if (progress != 0f) {
-                progress = 0f
-                invalidatePlacement()
-            }
-            activePointerId = null
-            return
-        }
 
         val currentId = activePointerId
         if (currentId == null) {
+            // Fast exit for every scroll/move/hover event without reading any CompositionLocal.
             val down = pointerEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: return
+            val reduced = currentValueOf(LocalReducedMotion)
+            val tier = currentValueOf(LocalMotionTier)
+            if (reduced || tier == MotionPerformanceTier.REDUCED) {
+                if (progress != 0f) {
+                    progress = 0f
+                    if (hasActiveLayer) invalidateMeasurement()
+                }
+                return
+            }
+            val slop = currentValueOf(LocalViewConfiguration).touchSlop
+            activeTouchSlopSq = slop * slop
+            activePressTier = tier
             activePointerId = down.id
             downPosition = down.position
             tiltDirection = if (bounds.height > 0) {
                 val normalizedY = ((down.position.y / bounds.height.toFloat()) - 0.5f).coerceIn(-0.5f, 0.5f)
-                // Upper touches tilt forward (+), lower/center touches press inward (-).
                 if (kotlin.math.abs(normalizedY) < 0.14f) -0.75f else (-normalizedY * 2f).coerceIn(-1f, 1f)
             } else {
                 -0.75f
             }
-            animateProgress(target = 1f, tier = tier)
+            val pressDelayMs = if (style == Press3DStyle.CARD || style == Press3DStyle.MENU_ITEM) {
+                SCROLLABLE_PRESS_DELAY_MS
+            } else {
+                0L
+            }
+            animateProgress(target = 1f, tier = tier, delayMs = pressDelayMs)
         } else {
             val pointer = pointerEvent.changes.firstOrNull { it.id == currentId }
             if (pointer == null || !pointer.pressed) {
                 activePointerId = null
-                animateProgress(target = 0f, tier = tier)
+                if (progress <= 0.0005f) {
+                    animJob?.cancel()
+                    animJob = null
+                } else {
+                    animateProgress(target = 0f, tier = activePressTier, delayMs = 0L)
+                }
                 return
             }
-            val slop = currentValueOf(LocalViewConfiguration).touchSlop
             val dx = pointer.position.x - downPosition.x
             val dy = pointer.position.y - downPosition.y
-            if (dx * dx + dy * dy > slop * slop) {
+            if (dx * dx + dy * dy > activeTouchSlopSq) {
                 activePointerId = null
-                animateProgress(target = 0f, tier = tier)
+                if (progress <= 0.0005f) {
+                    animJob?.cancel()
+                    animJob = null
+                } else {
+                    animateProgress(target = 0f, tier = activePressTier, delayMs = 0L)
+                }
             }
         }
     }
 
-    private fun animateProgress(target: Float, tier: MotionPerformanceTier) {
+    private fun animateProgress(target: Float, tier: MotionPerformanceTier, delayMs: Long) {
         if (!isAttached) return
         if (tier == MotionPerformanceTier.REDUCED) {
             animJob?.cancel()
+            animJob = null
             progress = 0f
-            invalidatePlacement()
+            if (hasActiveLayer) invalidateMeasurement()
             return
         }
-        val anim = animatable ?: Animatable(progress).also { animatable = it }
         animJob?.cancel()
         val spec = when {
             target > 0.5f -> when (tier) {
@@ -377,18 +414,37 @@ private class Press3DNode(
             else -> ReleaseSpringHighSpec
         }
         animJob = coroutineScope.launch {
+            if (delayMs > 0L) {
+                delay(delayMs)
+                if (!isAttached || activePointerId == null) {
+                    animJob = null
+                    return@launch
+                }
+            }
+            val anim = animatable ?: Animatable(progress).also { animatable = it }
             if (kotlin.math.abs(anim.value - progress) > 0.001f) {
                 anim.snapTo(progress)
             }
+            if (!hasActiveLayer && target > 0.5f) {
+                progress = progress.coerceAtLeast(0.001f)
+                invalidateMeasurement()
+            }
             anim.animateTo(targetValue = target, animationSpec = spec) {
                 progress = value
-                if (isAttached) invalidatePlacement()
+                if (isAttached) {
+                    if (!hasActiveLayer) invalidateMeasurement() else invalidatePlacement()
+                }
             }
             progress = anim.value
             if (target == 0f && kotlin.math.abs(progress) < 0.001f) {
                 progress = 0f
+                if (isAttached && hasActiveLayer) {
+                    invalidateMeasurement()
+                }
+            } else if (isAttached) {
+                invalidatePlacement()
             }
-            if (isAttached) invalidatePlacement()
+            animJob = null
         }
     }
 
@@ -398,19 +454,32 @@ private class Press3DNode(
     ): MeasureResult {
         val placeable = measurable.measure(constraints)
         val p = progress
-        val tier = currentValueOf(LocalMotionTier)
-        val hasRestingShadow = shadowShape != null && restingElevation > 0.dp && tier == MotionPerformanceTier.HIGH
-        if (p <= 0.0005f && !hasRestingShadow) {
+        val hasPotentialRestingShadow = shadowShape != null && restingElevation > 0.dp
+        if (p <= 0.0005f && !hasPotentialRestingShadow) {
+            hasActiveLayer = false
             return layout(placeable.width, placeable.height) {
                 placeable.place(0, 0)
             }
         }
 
+        val tier = currentValueOf(LocalMotionTier)
+        val hasRestingShadow = hasPotentialRestingShadow && tier == MotionPerformanceTier.HIGH
+        if (p <= 0.0005f && !hasRestingShadow) {
+            hasActiveLayer = false
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        }
+
+        val use3DPerspective = tier == MotionPerformanceTier.HIGH &&
+            style != Press3DStyle.CARD &&
+            style != Press3DStyle.MENU_ITEM
         val theme = if (shadowShape != null && tier == MotionPerformanceTier.HIGH) {
             currentValueOf(LocalThemeColors)
         } else {
             null
         }
+        hasActiveLayer = true
 
         return layout(placeable.width, placeable.height) {
             placeable.placeWithLayer(0, 0) {
@@ -436,17 +505,11 @@ private class Press3DNode(
                     } else {
                         style.pressedTranslationYDp.dp.toPx() * p
                     }
-                    when (tier) {
-                        MotionPerformanceTier.HIGH -> {
-                            cameraDistance = 16f * density
-                            rotationX = style.pressedRotationX * tiltDirection * p
-                        }
-                        MotionPerformanceTier.MID -> {
-                            rotationX = 0f
-                        }
-                        MotionPerformanceTier.LOW, MotionPerformanceTier.REDUCED -> {
-                            rotationX = 0f
-                        }
+                    if (use3DPerspective) {
+                        cameraDistance = 16f * density
+                        rotationX = style.pressedRotationX * tiltDirection * p
+                    } else {
+                        rotationX = 0f
                     }
                     if (shadowShape != null && theme != null && tier == MotionPerformanceTier.HIGH) {
                         shape = shadowShape!!
@@ -464,384 +527,587 @@ private class Press3DNode(
 }
 
 /**
- * One-shot fast GPU 3D scale, tilt, elevation, and fade entry animation for popup dialogs,
- * menus, and floating panels (~115–180ms adaptive). Runs exclusively on [graphicsLayer].
- * Respects [LocalReducedMotion] and [LocalMotionTier].
+ * Lightweight one-shot GPU entry animation for popup dialogs, menus, and floating panels.
+ * Implemented as a pure [ModifierNodeElement] so there is zero slot-table overhead,
+ * zero modifier-chain swapping on settle, and automatic GPU layer release when settled.
  */
-@Composable
-fun Modifier.panel3DEnter(key: Any = Unit): Modifier {
-    val tier = LocalMotionTier.current
-    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
-        return this
+fun Modifier.panel3DEnter(key: Any = Unit): Modifier = this.then(Panel3DEnterElement(key = key))
+
+private data class Panel3DEnterElement(
+    val key: Any
+) : ModifierNodeElement<Panel3DEnterNode>() {
+    override fun create(): Panel3DEnterNode = Panel3DEnterNode(key = key)
+    override fun update(node: Panel3DEnterNode) = node.updateKey(key)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "panel3DEnter"
+        properties["key"] = key
+    }
+}
+
+private class Panel3DEnterNode(
+    private var key: Any
+) : Modifier.Node(),
+    LayoutModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var progress: Float = 1f
+    private var activeTier: MotionPerformanceTier = MotionPerformanceTier.HIGH
+    private var hasActiveLayer: Boolean = false
+    private var animatable: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        startTransition()
     }
 
-    val durationMs = when (tier) {
-        MotionPerformanceTier.HIGH -> 180
-        MotionPerformanceTier.MID -> 155
-        MotionPerformanceTier.LOW -> 115
-        MotionPerformanceTier.REDUCED -> 0
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        animatable = null
+        progress = 1f
+        hasActiveLayer = false
     }
-    val progress = remember(key) { Animatable(0f) }
-    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
 
-    LaunchedEffect(key, durationMs) {
+    fun updateKey(newKey: Any) {
+        if (newKey != key) {
+            key = newKey
+            if (isAttached) {
+                startTransition()
+            }
+        }
+    }
+
+    private fun startTransition() {
+        val reduced = currentValueOf(LocalReducedMotion)
+        val tier = currentValueOf(LocalMotionTier)
+        activeTier = tier
+        animJob?.cancel()
+        if (reduced || tier == MotionPerformanceTier.REDUCED) {
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        val durationMs = when (tier) {
+            MotionPerformanceTier.HIGH -> 180
+            MotionPerformanceTier.MID -> 155
+            MotionPerformanceTier.LOW -> 115
+            MotionPerformanceTier.REDUCED -> 0
+        }
         if (durationMs <= 0) {
-            progress.snapTo(1f)
-            settled = true
-        } else {
-            settled = false
-            progress.animateTo(
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        progress = 0f
+        invalidateMeasurement()
+        animJob = coroutineScope.launch {
+            val anim = animatable ?: Animatable(0f).also { animatable = it }
+            anim.snapTo(0f)
+            anim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
-            )
-            settled = true
+            ) {
+                progress = value
+                if (isAttached) {
+                    if (!hasActiveLayer) invalidateMeasurement() else invalidatePlacement()
+                }
+            }
+            progress = 1f
+            animJob = null
+            if (isAttached && hasActiveLayer) invalidateMeasurement()
         }
     }
 
-    if (settled) {
-        return this
-    }
-
-    return this.graphicsLayer {
-        val p = progress.value
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val p = progress
         if (p >= 0.999f) {
-            alpha = 1f
-            scaleX = 1f
-            scaleY = 1f
-            rotationX = 0f
-            translationY = 0f
-            return@graphicsLayer
+            hasActiveLayer = false
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
         }
-        val inv = 1f - p
-        alpha = p
-        when (tier) {
-            MotionPerformanceTier.HIGH -> {
-                val scale = 0.94f + 0.06f * p
-                scaleX = scale
-                scaleY = scale
-                cameraDistance = 15f * density
-                rotationX = 5.5f * inv
-                translationY = inv * 10.dp.toPx()
+        val tier = activeTier
+        hasActiveLayer = true
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val cur = progress
+                if (cur >= 0.999f) {
+                    alpha = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                    rotationX = 0f
+                    translationY = 0f
+                    return@placeWithLayer
+                }
+                val inv = 1f - cur
+                alpha = cur
+                when (tier) {
+                    MotionPerformanceTier.HIGH -> {
+                        val scale = 0.945f + 0.055f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        cameraDistance = 15f * density
+                        rotationX = 4.0f * inv
+                        translationY = inv * 10.dp.toPx()
+                    }
+                    MotionPerformanceTier.MID -> {
+                        val scale = 0.955f + 0.045f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        rotationX = 0f
+                        translationY = inv * 7.dp.toPx()
+                    }
+                    MotionPerformanceTier.LOW -> {
+                        val scale = 0.972f + 0.028f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        rotationX = 0f
+                        translationY = inv * 4.dp.toPx()
+                    }
+                    MotionPerformanceTier.REDUCED -> Unit
+                }
             }
-            MotionPerformanceTier.MID -> {
-                val scale = 0.955f + 0.045f * p
-                scaleX = scale
-                scaleY = scale
-                cameraDistance = 14f * density
-                rotationX = 3.2f * inv
-                translationY = inv * 7.dp.toPx()
-            }
-            MotionPerformanceTier.LOW -> {
-                val scale = 0.972f + 0.028f * p
-                scaleX = scale
-                scaleY = scale
-                rotationX = 0f
-                translationY = inv * 4.dp.toPx()
-            }
-            MotionPerformanceTier.REDUCED -> Unit
         }
     }
 }
 
 /**
- * Lightweight one-shot 3D perspective slide + depth transition for switching tabs, folders,
- * and full-screen routes (~140–210ms adaptive). Reaches exact resting identity cleanly
- * and detaches its graphicsLayer wrapper once settled.
+ * Lightweight one-shot slide + subtle depth transition for switching tabs, folders,
+ * and full-screen routes.
+ *
+ * Key regression fix:
+ * - Pure [ModifierNodeElement] so `InstantTabPane` keeps a stable modifier chain across tab switches.
+ * - Avoids full-screen `alpha < 1f` and 3D `rotationY` perspective warping, which forced HWUI to
+ *   allocate full-viewport offscreen `saveLayer` FBOs across every thumbnail and card on each frame.
+ * - Automatically detaches its GPU layer once settled (`progress >= 0.999f`).
+ * - Pass `key = null` to remain completely idle on initial/inactive panes.
  */
-@Composable
 fun Modifier.screen3DEnter(
-    key: Any = Unit,
+    key: Any? = Unit,
     direction: Int = 1
-): Modifier {
-    val tier = LocalMotionTier.current
-    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
-        return this
+): Modifier = this.then(Screen3DEnterElement(key = key, direction = direction))
+
+private data class Screen3DEnterElement(
+    val key: Any?,
+    val direction: Int
+) : ModifierNodeElement<Screen3DEnterNode>() {
+    override fun create(): Screen3DEnterNode = Screen3DEnterNode(key = key, direction = direction)
+    override fun update(node: Screen3DEnterNode) = node.updateParams(key, direction)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "screen3DEnter"
+        properties["key"] = key
+        properties["direction"] = direction
+    }
+}
+
+private class Screen3DEnterNode(
+    private var key: Any?,
+    private var direction: Int
+) : Modifier.Node(),
+    LayoutModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var progress: Float = 1f
+    private var activeTier: MotionPerformanceTier = MotionPerformanceTier.HIGH
+    private var hasActiveLayer: Boolean = false
+    private var animatable: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        if (key != null) {
+            startTransition()
+        }
     }
 
-    val durationMs = when (tier) {
-        MotionPerformanceTier.HIGH -> 210
-        MotionPerformanceTier.MID -> 180
-        MotionPerformanceTier.LOW -> 135
-        MotionPerformanceTier.REDUCED -> 0
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        animatable = null
+        progress = 1f
+        hasActiveLayer = false
     }
-    val progress = remember(key) { Animatable(0f) }
-    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
 
-    LaunchedEffect(key, durationMs) {
+    fun updateParams(newKey: Any?, newDirection: Int) {
+        direction = newDirection
+        if (newKey != key) {
+            key = newKey
+            if (isAttached) {
+                if (newKey == null) {
+                    animJob?.cancel()
+                    animJob = null
+                    progress = 1f
+                    if (hasActiveLayer) invalidateMeasurement()
+                } else {
+                    startTransition()
+                }
+            }
+        }
+    }
+
+    private fun startTransition() {
+        val reduced = currentValueOf(LocalReducedMotion)
+        val tier = currentValueOf(LocalMotionTier)
+        activeTier = tier
+        animJob?.cancel()
+        if (reduced || tier == MotionPerformanceTier.REDUCED) {
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        val durationMs = when (tier) {
+            MotionPerformanceTier.HIGH -> 185
+            MotionPerformanceTier.MID -> 160
+            MotionPerformanceTier.LOW -> 125
+            MotionPerformanceTier.REDUCED -> 0
+        }
         if (durationMs <= 0) {
-            progress.snapTo(1f)
-            settled = true
-        } else {
-            settled = false
-            progress.snapTo(0f)
-            progress.animateTo(
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        progress = 0f
+        invalidateMeasurement()
+        animJob = coroutineScope.launch {
+            val anim = animatable ?: Animatable(0f).also { animatable = it }
+            anim.snapTo(0f)
+            anim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
-            )
-            settled = true
+            ) {
+                progress = value
+                if (isAttached) {
+                    if (!hasActiveLayer) invalidateMeasurement() else invalidatePlacement()
+                }
+            }
+            progress = 1f
+            animJob = null
+            if (isAttached && hasActiveLayer) invalidateMeasurement()
         }
     }
 
-    if (settled) {
-        return this
-    }
-
-    val dir = if (direction >= 0) 1f else -1f
-
-    return this.graphicsLayer {
-        val p = progress.value
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val p = progress
         if (p >= 0.999f) {
-            alpha = 1f
-            scaleX = 1f
-            scaleY = 1f
-            rotationY = 0f
-            translationX = 0f
-            return@graphicsLayer
+            hasActiveLayer = false
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
         }
-        val inv = 1f - p
-        alpha = (0.2f + 0.8f * p).coerceIn(0f, 1f)
-        when (tier) {
-            MotionPerformanceTier.HIGH -> {
-                val scale = 0.968f + 0.032f * p
-                scaleX = scale
-                scaleY = scale
-                cameraDistance = 18f * density
-                rotationY = -dir * 4.5f * inv
-                translationX = dir * inv * 24.dp.toPx()
+        val tier = activeTier
+        val dir = if (direction >= 0) 1f else -1f
+        hasActiveLayer = true
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val cur = progress
+                if (cur >= 0.999f) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationX = 0f
+                    return@placeWithLayer
+                }
+                val inv = 1f - cur
+                when (tier) {
+                    MotionPerformanceTier.HIGH -> {
+                        val scale = 0.982f + 0.018f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = dir * inv * 18.dp.toPx()
+                    }
+                    MotionPerformanceTier.MID -> {
+                        val scale = 0.988f + 0.012f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = dir * inv * 12.dp.toPx()
+                    }
+                    MotionPerformanceTier.LOW -> {
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = dir * inv * 8.dp.toPx()
+                    }
+                    MotionPerformanceTier.REDUCED -> Unit
+                }
             }
-            MotionPerformanceTier.MID -> {
-                val scale = 0.98f + 0.02f * p
-                scaleX = scale
-                scaleY = scale
-                cameraDistance = 18f * density
-                rotationY = -dir * 2.2f * inv
-                translationX = dir * inv * 16.dp.toPx()
-            }
-            MotionPerformanceTier.LOW -> {
-                scaleX = 1f
-                scaleY = 1f
-                rotationY = 0f
-                translationX = dir * inv * 10.dp.toPx()
-            }
-            MotionPerformanceTier.REDUCED -> Unit
         }
     }
 }
 
 /**
- * Lightweight one-shot GPU 3D scale + Y-axis tilt when an icon transitions active/selected state.
- * Skips animation on initial composition and detaches its [graphicsLayer] wrapper once settled.
+ * Lightweight one-shot GPU scale + Y-axis pulse when an icon transitions active/selected state.
+ * Pure [ModifierNodeElement]: zero slot-table allocations, skips initial composition, and
+ * detaches its GPU layer immediately when settled.
  */
-@Composable
-fun Modifier.icon3DSelect(selected: Boolean): Modifier {
-    val tier = LocalMotionTier.current
-    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
-        return this
+fun Modifier.icon3DSelect(selected: Boolean): Modifier =
+    this.then(StatePulse3DElement(active = selected, isSwitch = false))
+
+/**
+ * Lightweight one-shot GPU toggle pulse when a Switch changes checked state.
+ * Pure [ModifierNodeElement]: zero slot-table allocations, skips initial composition, and
+ * detaches its GPU layer immediately when settled.
+ */
+fun Modifier.switch3DToggle(checked: Boolean): Modifier =
+    this.then(StatePulse3DElement(active = checked, isSwitch = true))
+
+private data class StatePulse3DElement(
+    val active: Boolean,
+    val isSwitch: Boolean
+) : ModifierNodeElement<StatePulse3DNode>() {
+    override fun create(): StatePulse3DNode = StatePulse3DNode(active = active, isSwitch = isSwitch)
+    override fun update(node: StatePulse3DNode) = node.updateState(active = active, isSwitch = isSwitch)
+    override fun InspectorInfo.inspectableProperties() {
+        name = if (isSwitch) "switch3DToggle" else "icon3DSelect"
+        properties["active"] = active
+    }
+}
+
+private class StatePulse3DNode(
+    private var active: Boolean,
+    private var isSwitch: Boolean
+) : Modifier.Node(),
+    LayoutModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var progress: Float = 1f
+    private var activeTier: MotionPerformanceTier = MotionPerformanceTier.HIGH
+    private var hasActiveLayer: Boolean = false
+    private var animatable: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        animatable = null
+        progress = 1f
+        hasActiveLayer = false
     }
 
-    val durationMs = when (tier) {
-        MotionPerformanceTier.HIGH -> 185
-        MotionPerformanceTier.MID -> 155
-        MotionPerformanceTier.LOW -> 120
-        MotionPerformanceTier.REDUCED -> 0
-    }
-    var initialized by remember { mutableStateOf(false) }
-    var lastSelected by remember { mutableStateOf(selected) }
-    val progress = remember { Animatable(1f) }
-    var settled by remember { mutableStateOf(true) }
-
-    LaunchedEffect(selected, durationMs) {
-        if (!initialized) {
-            initialized = true
-            lastSelected = selected
-            return@LaunchedEffect
+    fun updateState(active: Boolean, isSwitch: Boolean) {
+        val changed = this.active != active
+        this.active = active
+        this.isSwitch = isSwitch
+        if (!changed || !isAttached) return
+        val reduced = currentValueOf(LocalReducedMotion)
+        val tier = currentValueOf(LocalMotionTier)
+        activeTier = tier
+        animJob?.cancel()
+        if (reduced || tier == MotionPerformanceTier.REDUCED) {
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
         }
-        if (selected == lastSelected || durationMs <= 0) {
-            lastSelected = selected
-            return@LaunchedEffect
-        }
-        lastSelected = selected
-        settled = false
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
-        )
-        settled = true
-    }
-
-    if (settled) {
-        return this
-    }
-
-    val dir = if (selected) 1f else -1f
-    return this.graphicsLayer {
-        val p = progress.value
-        if (p >= 0.999f) {
-            scaleX = 1f
-            scaleY = 1f
-            rotationY = 0f
-            return@graphicsLayer
-        }
-        val wave = kotlin.math.sin(p * kotlin.math.PI).toFloat()
-        val scaleBoost = when (tier) {
-            MotionPerformanceTier.HIGH -> 0.14f
-            MotionPerformanceTier.MID -> 0.10f
-            MotionPerformanceTier.LOW -> 0.06f
-            MotionPerformanceTier.REDUCED -> 0f
-        }
-        val scale = 1f + scaleBoost * wave
-        scaleX = scale
-        scaleY = scale
-        if (tier == MotionPerformanceTier.HIGH) {
-            cameraDistance = 12f * density
-            rotationY = dir * 14f * wave
+        val durationMs = if (isSwitch) {
+            when (tier) {
+                MotionPerformanceTier.HIGH -> 150
+                MotionPerformanceTier.MID -> 125
+                MotionPerformanceTier.LOW -> 100
+                MotionPerformanceTier.REDUCED -> 0
+            }
         } else {
-            rotationY = 0f
-        }
-    }
-}
-
-/**
- * Lightweight one-shot GPU 3D toggle flip-tilt when a Switch changes checked state.
- * Skips initial composition and detaches its [graphicsLayer] wrapper once settled.
- */
-@Composable
-fun Modifier.switch3DToggle(checked: Boolean): Modifier {
-    val tier = LocalMotionTier.current
-    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
-        return this
-    }
-
-    val durationMs = when (tier) {
-        MotionPerformanceTier.HIGH -> 160
-        MotionPerformanceTier.MID -> 135
-        MotionPerformanceTier.LOW -> 105
-        MotionPerformanceTier.REDUCED -> 0
-    }
-    var initialized by remember { mutableStateOf(false) }
-    var lastChecked by remember { mutableStateOf(checked) }
-    val progress = remember { Animatable(1f) }
-    var settled by remember { mutableStateOf(true) }
-
-    LaunchedEffect(checked, durationMs) {
-        if (!initialized) {
-            initialized = true
-            lastChecked = checked
-            return@LaunchedEffect
-        }
-        if (checked == lastChecked || durationMs <= 0) {
-            lastChecked = checked
-            return@LaunchedEffect
-        }
-        lastChecked = checked
-        settled = false
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
-        )
-        settled = true
-    }
-
-    if (settled) {
-        return this
-    }
-
-    val dir = if (checked) 1f else -1f
-    return this.graphicsLayer {
-        val p = progress.value
-        if (p >= 0.999f) {
-            scaleX = 1f
-            scaleY = 1f
-            rotationY = 0f
-            return@graphicsLayer
-        }
-        val wave = kotlin.math.sin(p * kotlin.math.PI).toFloat()
-        val scale = 1f + (if (tier == MotionPerformanceTier.LOW) 0.03f else 0.055f) * wave
-        scaleX = scale
-        scaleY = scale
-        when (tier) {
-            MotionPerformanceTier.HIGH -> {
-                cameraDistance = 12f * density
-                rotationY = dir * 10f * wave
-            }
-            MotionPerformanceTier.MID -> {
-                cameraDistance = 12f * density
-                rotationY = dir * 5f * wave
-            }
-            MotionPerformanceTier.LOW, MotionPerformanceTier.REDUCED -> {
-                rotationY = 0f
+            when (tier) {
+                MotionPerformanceTier.HIGH -> 175
+                MotionPerformanceTier.MID -> 145
+                MotionPerformanceTier.LOW -> 110
+                MotionPerformanceTier.REDUCED -> 0
             }
         }
-    }
-}
-
-/**
- * Subtle one-shot GPU 3D lift + fade entrance for top-level screen headings.
- * Reaches exact resting identity cleanly and detaches its [graphicsLayer] once settled.
- */
-@Composable
-fun Modifier.heading3DEnter(key: Any = Unit): Modifier {
-    val tier = LocalMotionTier.current
-    if (LocalReducedMotion.current || tier == MotionPerformanceTier.REDUCED) {
-        return this
-    }
-
-    val durationMs = when (tier) {
-        MotionPerformanceTier.HIGH -> 200
-        MotionPerformanceTier.MID -> 170
-        MotionPerformanceTier.LOW -> 130
-        MotionPerformanceTier.REDUCED -> 0
-    }
-    val progress = remember(key) { Animatable(0f) }
-    var settled by remember(key) { mutableStateOf(durationMs <= 0) }
-
-    LaunchedEffect(key, durationMs) {
         if (durationMs <= 0) {
-            progress.snapTo(1f)
-            settled = true
-        } else {
-            settled = false
-            progress.snapTo(0f)
-            progress.animateTo(
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        progress = 0f
+        invalidateMeasurement()
+        animJob = coroutineScope.launch {
+            val anim = animatable ?: Animatable(0f).also { animatable = it }
+            anim.snapTo(0f)
+            anim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
-            )
-            settled = true
+            ) {
+                progress = value
+                if (isAttached) {
+                    if (!hasActiveLayer) invalidateMeasurement() else invalidatePlacement()
+                }
+            }
+            progress = 1f
+            animJob = null
+            if (isAttached && hasActiveLayer) invalidateMeasurement()
         }
     }
 
-    if (settled) {
-        return this
-    }
-
-    return this.graphicsLayer {
-        val p = progress.value
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val p = progress
         if (p >= 0.999f) {
-            alpha = 1f
-            rotationX = 0f
-            translationY = 0f
-            return@graphicsLayer
+            hasActiveLayer = false
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
         }
-        val inv = 1f - p
-        alpha = (0.25f + 0.75f * p).coerceIn(0f, 1f)
-        when (tier) {
-            MotionPerformanceTier.HIGH -> {
-                cameraDistance = 14f * density
-                rotationX = 8f * inv
-                translationY = inv * 6.dp.toPx()
+        val tier = activeTier
+        val dir = if (active) 1f else -1f
+        val switchMode = isSwitch
+        hasActiveLayer = true
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val cur = progress
+                if (cur >= 0.999f) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    rotationY = 0f
+                    return@placeWithLayer
+                }
+                val wave = kotlin.math.sin(cur * kotlin.math.PI).toFloat()
+                val scaleBoost = if (switchMode) {
+                    if (tier == MotionPerformanceTier.LOW) 0.03f else 0.055f
+                } else {
+                    when (tier) {
+                        MotionPerformanceTier.HIGH -> 0.14f
+                        MotionPerformanceTier.MID -> 0.10f
+                        MotionPerformanceTier.LOW -> 0.06f
+                        MotionPerformanceTier.REDUCED -> 0f
+                    }
+                }
+                val scale = 1f + scaleBoost * wave
+                scaleX = scale
+                scaleY = scale
+                if (tier == MotionPerformanceTier.HIGH) {
+                    cameraDistance = 12f * density
+                    rotationY = dir * (if (switchMode) 8f else 12f) * wave
+                } else {
+                    rotationY = 0f
+                }
             }
-            MotionPerformanceTier.MID -> {
-                rotationX = 0f
-                translationY = inv * 4.dp.toPx()
-            }
-            MotionPerformanceTier.LOW -> {
-                rotationX = 0f
-                translationY = inv * 2.5.dp.toPx()
-            }
-            MotionPerformanceTier.REDUCED -> Unit
         }
     }
 }
 
+/**
+ * Lightweight one-shot lift entrance for headings.
+ * Pure [ModifierNodeElement] without nested 3D perspective warping or offscreen `alpha` layers.
+ */
+fun Modifier.heading3DEnter(key: Any = Unit): Modifier = this.then(Heading3DEnterElement(key = key))
+
+private data class Heading3DEnterElement(
+    val key: Any
+) : ModifierNodeElement<Heading3DEnterNode>() {
+    override fun create(): Heading3DEnterNode = Heading3DEnterNode(key = key)
+    override fun update(node: Heading3DEnterNode) = node.updateKey(key)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "heading3DEnter"
+        properties["key"] = key
+    }
+}
+
+private class Heading3DEnterNode(
+    private var key: Any
+) : Modifier.Node(),
+    LayoutModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var progress: Float = 1f
+    private var activeTier: MotionPerformanceTier = MotionPerformanceTier.HIGH
+    private var hasActiveLayer: Boolean = false
+    private var animatable: Animatable<Float, *>? = null
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        startTransition()
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        animatable = null
+        progress = 1f
+        hasActiveLayer = false
+    }
+
+    fun updateKey(newKey: Any) {
+        if (newKey != key) {
+            key = newKey
+            if (isAttached) {
+                startTransition()
+            }
+        }
+    }
+
+    private fun startTransition() {
+        val reduced = currentValueOf(LocalReducedMotion)
+        val tier = currentValueOf(LocalMotionTier)
+        activeTier = tier
+        animJob?.cancel()
+        if (reduced || tier == MotionPerformanceTier.REDUCED) {
+            progress = 1f
+            if (hasActiveLayer) invalidateMeasurement()
+            return
+        }
+        val durationMs = when (tier) {
+            MotionPerformanceTier.HIGH -> 170
+            MotionPerformanceTier.MID -> 145
+            MotionPerformanceTier.LOW -> 115
+            MotionPerformanceTier.REDUCED -> 0
+        }
+        progress = 0f
+        invalidateMeasurement()
+        animJob = coroutineScope.launch {
+            val anim = animatable ?: Animatable(0f).also { animatable = it }
+            anim.snapTo(0f)
+            anim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMs, easing = SmoothDecelEasing)
+            ) {
+                progress = value
+                if (isAttached) {
+                    if (!hasActiveLayer) invalidateMeasurement() else invalidatePlacement()
+                }
+            }
+            progress = 1f
+            animJob = null
+            if (isAttached && hasActiveLayer) invalidateMeasurement()
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val p = progress
+        if (p >= 0.999f) {
+            hasActiveLayer = false
+            return layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        }
+        val tier = activeTier
+        hasActiveLayer = true
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val cur = progress
+                if (cur >= 0.999f) {
+                    translationY = 0f
+                    return@placeWithLayer
+                }
+                val inv = 1f - cur
+                val offsetDp = when (tier) {
+                    MotionPerformanceTier.HIGH -> 6f
+                    MotionPerformanceTier.MID -> 4f
+                    MotionPerformanceTier.LOW -> 2.5f
+                    MotionPerformanceTier.REDUCED -> 0f
+                }
+                translationY = inv * offsetDp.dp.toPx()
+            }
+        }
+    }
+}

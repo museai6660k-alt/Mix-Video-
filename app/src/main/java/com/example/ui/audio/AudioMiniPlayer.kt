@@ -425,7 +425,8 @@ fun FullAudioPlayerSheet(
     val displayArtist = if (audio.formattedArtist == "Unknown Artist") strings.unknownArtist else audio.formattedArtist
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val rotationState = if (isPlaying) {
+    val isReducedMotion = com.example.ui.theme.LocalReducedMotion.current
+    val rotationState = if (isPlaying && !isReducedMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "vinyl_rot")
         infiniteTransition.animateFloat(
             initialValue = 0f,

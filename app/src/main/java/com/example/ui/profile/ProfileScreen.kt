@@ -79,7 +79,6 @@ import com.example.ui.theme.LocalThemeColors
 import com.example.ui.theme.Press3DStyle
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.appFontFamilyFor
-import com.example.ui.theme.heading3DEnter
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
 import com.example.ui.theme.switch3DToggle
@@ -143,8 +142,7 @@ fun ProfileScreen(
                     fontFamily = com.example.ui.theme.LocalAppFontFamily.current,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp,
-                    modifier = Modifier.heading3DEnter(key = "me_header")
+                    letterSpacing = (-0.2).sp
                 )
             }
 

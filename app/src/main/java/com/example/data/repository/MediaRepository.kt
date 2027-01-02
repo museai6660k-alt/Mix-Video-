@@ -183,6 +183,7 @@ class MediaRepository(private val context: Context) {
         cursor: Cursor,
         lockedUris: Set<String>,
         vaultItemsByTitle: Map<String, List<com.example.security.VaultMediaItem>>,
+        renameSnapshot: Map<String, *>,
         outById: MutableMap<Long, VideoItem>,
         seenUris: MutableSet<String>
     ) {
@@ -234,7 +235,7 @@ class MediaRepository(private val context: Context) {
             }
 
             val rawTitle = cursor.getString(titleCol).orEmpty()
-            val overrideTitle = resolveRenamedTitleOverride(contentUri, displayName)
+            val overrideTitle = resolveRenamedTitleOverride(contentUri, displayName, renameSnapshot)
             val resolvedTitle = when {
                 !overrideTitle.isNullOrBlank() -> overrideTitle
                 rawTitle.isNotBlank() -> rawTitle
@@ -262,6 +263,7 @@ class MediaRepository(private val context: Context) {
     private fun parseAudioCursor(
         cursor: Cursor,
         lockedUris: Set<String>,
+        renameSnapshot: Map<String, *>,
         outById: MutableMap<Long, AudioItem>,
         seenUris: MutableSet<String>
     ) {
@@ -296,7 +298,7 @@ class MediaRepository(private val context: Context) {
             val displayName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
             val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
             val rawTitle = cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
-            val overrideTitle = resolveRenamedTitleOverride(contentUri, displayName)
+            val overrideTitle = resolveRenamedTitleOverride(contentUri, displayName, renameSnapshot)
             val title = when {
                 !overrideTitle.isNullOrBlank() -> overrideTitle
                 rawTitle != null -> rawTitle
@@ -381,6 +383,7 @@ class MediaRepository(private val context: Context) {
                 val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
                 val baseSel = videoBaseSelection()
                 val vaultItemsByTitle = vaultItems.groupBy { it.title.lowercase() }
+                val renameSnapshot = renamePrefs.all
                 val syncStartSec = System.currentTimeMillis() / 1000L
 
                 val canRunIncremental = !forceRefresh &&
@@ -425,7 +428,7 @@ class MediaRepository(private val context: Context) {
                                         null,
                                         sortOrder
                                     )?.use { cursor ->
-                                        parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, updatedMap, seen)
+                                        parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, renameSnapshot, updatedMap, seen)
                                     }
                                 }
                             }
@@ -442,7 +445,7 @@ class MediaRepository(private val context: Context) {
                                 arrayOf(threshold.toString(), threshold.toString()),
                                 sortOrder
                             )?.use { cursor ->
-                                parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, updatedMap, seenDelta)
+                                parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, renameSnapshot, updatedMap, seenDelta)
                             }
 
                             incrementalSucceeded = true
@@ -463,7 +466,7 @@ class MediaRepository(private val context: Context) {
                             null,
                             sortOrder
                         )?.use { cursor ->
-                            parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, updatedMap, seenUris)
+                            parseVideoCursor(cursor, lockedUris, vaultItemsByTitle, renameSnapshot, updatedMap, seenUris)
                         }
                     } catch (e: Exception) {
                         com.example.security.SafeLog.w("MediaRepository", "Full video scan failed", e)
@@ -535,6 +538,7 @@ class MediaRepository(private val context: Context) {
                 )
                 val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
                 val baseSel = audioBaseSelection()
+                val renameSnapshot = renamePrefs.all
                 val syncStartSec = System.currentTimeMillis() / 1000L
 
                 val canRunIncremental = !forceRefresh &&
@@ -576,7 +580,7 @@ class MediaRepository(private val context: Context) {
                                         null,
                                         sortOrder
                                     )?.use { cursor ->
-                                        parseAudioCursor(cursor, lockedUris, updatedMap, seen)
+                                        parseAudioCursor(cursor, lockedUris, renameSnapshot, updatedMap, seen)
                                     }
                                 }
                             }
@@ -592,7 +596,7 @@ class MediaRepository(private val context: Context) {
                                 arrayOf(threshold.toString(), threshold.toString()),
                                 sortOrder
                             )?.use { cursor ->
-                                parseAudioCursor(cursor, lockedUris, updatedMap, seenDelta)
+                                parseAudioCursor(cursor, lockedUris, renameSnapshot, updatedMap, seenDelta)
                             }
 
                             incrementalSucceeded = true
@@ -613,7 +617,7 @@ class MediaRepository(private val context: Context) {
                             null,
                             sortOrder
                         )?.use { cursor ->
-                            parseAudioCursor(cursor, lockedUris, updatedMap, seenUris)
+                            parseAudioCursor(cursor, lockedUris, renameSnapshot, updatedMap, seenUris)
                         }
                     } catch (e: Exception) {
                         com.example.security.SafeLog.w("MediaRepository", "Full audio scan failed", e)
@@ -987,8 +991,12 @@ class MediaRepository(private val context: Context) {
         editor.apply()
     }
 
-    private fun resolveRenamedTitleOverride(uriString: String, cursorDisplayName: String): String? {
-        val packed = renamePrefs.getString(uriString, null) ?: return null
+    private fun resolveRenamedTitleOverride(
+        uriString: String,
+        cursorDisplayName: String,
+        renameSnapshot: Map<String, *> = renamePrefs.all
+    ): String? {
+        val packed = renameSnapshot[uriString] as? String ?: return null
         val sep = packed.indexOf('\n')
         if (sep < 0) return null
         val expectedDisplayName = packed.substring(0, sep)
