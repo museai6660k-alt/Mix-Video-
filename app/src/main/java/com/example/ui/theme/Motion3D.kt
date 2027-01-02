@@ -588,9 +588,9 @@ private class Panel3DEnterNode(
             return
         }
         val durationMs = when (tier) {
-            MotionPerformanceTier.HIGH -> 180
-            MotionPerformanceTier.MID -> 155
-            MotionPerformanceTier.LOW -> 115
+            MotionPerformanceTier.HIGH -> 110
+            MotionPerformanceTier.MID -> 95
+            MotionPerformanceTier.LOW -> 75
             MotionPerformanceTier.REDUCED -> 0
         }
         if (durationMs <= 0) {
@@ -639,34 +639,30 @@ private class Panel3DEnterNode(
                     alpha = 1f
                     scaleX = 1f
                     scaleY = 1f
-                    rotationX = 0f
                     translationY = 0f
                     return@placeWithLayer
                 }
                 val inv = 1f - cur
-                alpha = cur
+                // Keep panel immediately legible on frame 0 and avoid rotationX/cameraDistance FBO overhead
+                alpha = 0.88f + 0.12f * cur
                 when (tier) {
                     MotionPerformanceTier.HIGH -> {
-                        val scale = 0.945f + 0.055f * cur
+                        val scale = 0.965f + 0.035f * cur
                         scaleX = scale
                         scaleY = scale
-                        cameraDistance = 15f * density
-                        rotationX = 4.0f * inv
-                        translationY = inv * 10.dp.toPx()
+                        translationY = inv * 6.dp.toPx()
                     }
                     MotionPerformanceTier.MID -> {
-                        val scale = 0.955f + 0.045f * cur
-                        scaleX = scale
-                        scaleY = scale
-                        rotationX = 0f
-                        translationY = inv * 7.dp.toPx()
-                    }
-                    MotionPerformanceTier.LOW -> {
                         val scale = 0.972f + 0.028f * cur
                         scaleX = scale
                         scaleY = scale
-                        rotationX = 0f
-                        translationY = inv * 4.dp.toPx()
+                        translationY = inv * 5.dp.toPx()
+                    }
+                    MotionPerformanceTier.LOW -> {
+                        val scale = 0.982f + 0.018f * cur
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = inv * 3.dp.toPx()
                     }
                     MotionPerformanceTier.REDUCED -> Unit
                 }

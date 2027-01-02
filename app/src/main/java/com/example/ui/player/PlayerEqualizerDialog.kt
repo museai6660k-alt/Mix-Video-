@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,10 +27,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -111,6 +112,7 @@ enum class EqualizerTab {
  * Centered vertically in 9:16 portrait and docked to the right side in 16:9 landscape so the
  * video remains visible on the left and behind the panel.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerEqualizerDialog(
     videoState: VideoEqualizerState,
@@ -161,14 +163,14 @@ fun PlayerEqualizerDialog(
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
 
-        val navLeft = with(density) { WindowInsets.navigationBars.getLeft(density, layoutDirection).toDp() }
-        val navRight = with(density) { WindowInsets.navigationBars.getRight(density, layoutDirection).toDp() }
+        val navLeft = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getLeft(density, layoutDirection).toDp() }
+        val navRight = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getRight(density, layoutDirection).toDp() }
         val cutoutLeft = with(density) { WindowInsets.displayCutout.getLeft(density, layoutDirection).toDp() }
         val cutoutRight = with(density) { WindowInsets.displayCutout.getRight(density, layoutDirection).toDp() }
         val cutoutTop = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
         val cutoutBottom = with(density) { WindowInsets.displayCutout.getBottom(density).toDp() }
-        val topInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
-        val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+        val topInset = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(density).toDp() }
+        val bottomInset = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getBottom(density).toDp() }
 
         // Dim lightly in portrait only; keep landscape video on the left completely unobstructed
         if (!isLandscape) {
@@ -228,7 +230,7 @@ fun PlayerEqualizerDialog(
             shape = RoundedCornerShape(if (isLandscape) 16.dp else 20.dp),
             color = panelSurface,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 12.dp,
+            shadowElevation = 0.dp,
             modifier = panelModifier
                 .panel3DEnter()
                 .pointerInput(Unit) {
@@ -622,12 +624,12 @@ private fun EqualizerTabButton(
 ) {
     val bgColor by animateColorAsState(
         targetValue = if (selected) accentBlue else Color.Transparent,
-        animationSpec = tween(160),
+        animationSpec = tween(110),
         label = "eqTabBg"
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) Color.White else unselectedTextColor,
-        animationSpec = tween(160),
+        animationSpec = tween(110),
         label = "eqTabContent"
     )
 

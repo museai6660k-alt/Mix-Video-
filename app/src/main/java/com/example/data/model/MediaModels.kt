@@ -1,9 +1,15 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val DateFormatterLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
+}
+
+@Immutable
 data class VideoItem(
     val id: Long,
     val uri: String,
@@ -21,8 +27,8 @@ data class VideoItem(
     val isFavorite: Boolean = false,
     val lastPositionMs: Long = 0L
 ) {
-    val resolution: String
-        get() = when {
+    val resolution: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        when {
             width >= 3840 || height >= 2160 -> "4K UHD"
             width >= 2560 || height >= 1440 -> "2K QHD"
             width >= 1920 || height >= 1080 -> "1080p FHD"
@@ -30,24 +36,26 @@ data class VideoItem(
             width > 0 && height > 0 -> "${width}x${height}"
             else -> "HD"
         }
+    }
 
     val isHdr: Boolean
-        get() = resolution.contains("4K") || resolution.contains("2K")
+        get() = width >= 2560 || height >= 1440
 
-    val formattedDuration: String
-        get() = formatDuration(durationMs)
+    val formattedDuration: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        formatDuration(durationMs)
+    }
 
-    val formattedSize: String
-        get() = formatFileSize(sizeBytes)
+    val formattedSize: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        formatFileSize(sizeBytes)
+    }
 
-    val formattedDate: String
-        get() {
-            if (dateAdded <= 0) return "Recent"
-            val sdf = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
-            return sdf.format(Date(dateAdded * 1000L))
-        }
+    val formattedDate: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (dateAdded <= 0) return@lazy "Recent"
+        DateFormatterLocal.get()?.format(Date(dateAdded * 1000L)) ?: "Recent"
+    }
 }
 
+@Immutable
 data class AudioItem(
     val id: Long,
     val uri: String,
@@ -63,39 +71,66 @@ data class AudioItem(
     val displayName: String = "",
     val path: String = ""
 ) {
-    val formattedDuration: String
-        get() = formatDuration(durationMs)
+    val formattedDuration: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        formatDuration(durationMs)
+    }
 
-    val formattedArtist: String
-        get() = if (artist.isBlank() || artist.equals("<unknown>", ignoreCase = true)) "Unknown Artist" else artist
+    val formattedArtist: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (artist.isBlank() || artist.equals("<unknown>", ignoreCase = true)) "Unknown Artist" else artist
+    }
 }
 
 fun formatDuration(durationMs: Long): String {
     if (durationMs <= 0) return "00:00"
-    val totalSeconds = durationMs / 1000
-    val seconds = totalSeconds % 60
-    val minutes = (totalSeconds / 60) % 60
-    val hours = totalSeconds / 3600
-    return if (hours > 0) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    val totalSeconds = durationMs / 1000L
+    val seconds = (totalSeconds % 60L).toInt()
+    val minutes = ((totalSeconds / 60L) % 60L).toInt()
+    val hours = totalSeconds / 3600L
+    return if (hours > 0L) {
+        buildString(10) {
+            append(hours)
+            append(':')
+            if (minutes < 10) append('0')
+            append(minutes)
+            append(':')
+            if (seconds < 10) append('0')
+            append(seconds)
+        }
     } else {
-        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        buildString(5) {
+            if (minutes < 10) append('0')
+            append(minutes)
+            append(':')
+            if (seconds < 10) append('0')
+            append(seconds)
+        }
+    }
+}
+
+private fun formatTenths(value: Double, unit: String): String {
+    val scaled = Math.round(value * 10.0)
+    val whole = scaled / 10L
+    val frac = scaled % 10L
+    return buildString(12) {
+        append(whole)
+        append('.')
+        append(frac)
+        append(' ')
+        append(unit)
     }
 }
 
 fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0) return "0 B"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
+    if (bytes <= 0L) return "0 B"
     return when {
-        gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
-        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-        kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
+        bytes >= 1_073_741_824L -> formatTenths(bytes / 1_073_741_824.0, "GB")
+        bytes >= 1_048_576L -> formatTenths(bytes / 1_048_576.0, "MB")
+        bytes >= 1_024L -> formatTenths(bytes / 1_024.0, "KB")
         else -> "$bytes B"
     }
 }
 
+@Immutable
 data class VideoFolder(
     val id: String,
     val name: String,
@@ -104,6 +139,7 @@ data class VideoFolder(
     val totalSizeBytes: Long = 0L,
     val latestVideo: VideoItem? = null
 ) {
-    val formattedSize: String
-        get() = formatFileSize(totalSizeBytes)
+    val formattedSize: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        formatFileSize(totalSizeBytes)
+    }
 }

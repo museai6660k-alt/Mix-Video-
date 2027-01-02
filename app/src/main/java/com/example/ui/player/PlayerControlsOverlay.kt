@@ -169,6 +169,7 @@ fun PlayerControlsOverlay(
     positionMsProvider: (() -> Long)? = null,
     durationMsProvider: (() -> Long)? = null,
     bufferedPositionMsProvider: (() -> Long)? = null,
+    snapHidden: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -178,18 +179,19 @@ fun PlayerControlsOverlay(
     val controlsAlphaState = animateFloatAsState(
         targetValue = if (controlsVisible) 1f else 0f,
         animationSpec = tween(
-            durationMillis = when (motionTier) {
-                MotionPerformanceTier.HIGH -> if (controlsVisible) 140 else 115
-                MotionPerformanceTier.MID -> if (controlsVisible) 125 else 100
-                MotionPerformanceTier.LOW -> if (controlsVisible) 95 else 80
-                MotionPerformanceTier.REDUCED -> 1
+            durationMillis = when {
+                snapHidden && !controlsVisible -> 0
+                motionTier == MotionPerformanceTier.HIGH -> if (controlsVisible) 105 else 85
+                motionTier == MotionPerformanceTier.MID -> if (controlsVisible) 90 else 75
+                motionTier == MotionPerformanceTier.LOW -> if (controlsVisible) 75 else 60
+                else -> 1
             }
         ),
         label = "playerControlsAlpha"
     )
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
     val isControlsPlaced by remember {
-        derivedStateOf { latestControlsVisible || controlsAlphaState.value > 0.005f }
+        derivedStateOf { latestControlsVisible || (!snapHidden && controlsAlphaState.value > 0.005f) }
     }
 
     LaunchedEffect(controlsVisible) {

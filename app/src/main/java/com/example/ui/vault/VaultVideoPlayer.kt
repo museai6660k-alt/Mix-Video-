@@ -1283,6 +1283,7 @@ internal fun VaultVideoPlayerDialog(
                 hasPrevious = hasPrevious,
                 hasNext = hasNext,
                 controlsVisible = (controlsVisible || isAudioMode) && !isGestureActive && !isAnyVaultOverlayOpen && playbackError == null,
+                snapHidden = isAnyVaultOverlayOpen,
                 seekSeconds = seekSeconds,
                 isBackgroundPlayActive = isAudioMode,
                 showTrimmerButton = false,

@@ -167,17 +167,48 @@ object ThumbnailManager {
                         // Graceful fallback: return null to display placeholder
                     }
 
-                    // Convert opaque thumbnails to RGB_565 to cut RAM usage in half and double effective cache hit rate
-                    val optimizedBitmap = if (bitmap != null && !bitmap.isRecycled && bitmap.config == Bitmap.Config.ARGB_8888 && !bitmap.hasAlpha()) {
-                        val copy565 = runCatching { bitmap.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
-                        if (copy565 != null) {
-                            bitmap.recycle()
-                            copy565
+                    // Clamp oversized bitmaps returned by some OEM ContentResolver.loadThumbnail() implementations
+                    val sizedBitmap = if (bitmap != null && !bitmap.isRecycled &&
+                        (bitmap.width > (targetWidth * 3) / 2 || bitmap.height > (targetHeight * 3) / 2)
+                    ) {
+                        val safeSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            bitmap.config == Bitmap.Config.HARDWARE
+                        ) {
+                            bitmap.copy(Bitmap.Config.RGB_565, false)?.also { bitmap.recycle() } ?: bitmap
                         } else {
                             bitmap
                         }
+                        val ratio = minOf(
+                            targetWidth.toFloat() / safeSrc.width.coerceAtLeast(1),
+                            targetHeight.toFloat() / safeSrc.height.coerceAtLeast(1),
+                            1f
+                        )
+                        val dstW = (safeSrc.width * ratio).toInt().coerceAtLeast(1)
+                        val dstH = (safeSrc.height * ratio).toInt().coerceAtLeast(1)
+                        val scaled = runCatching { Bitmap.createScaledBitmap(safeSrc, dstW, dstH, true) }.getOrNull()
+                        if (scaled != null && scaled !== safeSrc) {
+                            safeSrc.recycle()
+                            scaled
+                        } else {
+                            safeSrc
+                        }
                     } else {
                         bitmap
+                    }
+
+                    // Convert opaque software thumbnails to RGB_565 to cut RAM usage in half and double effective cache hit rate
+                    val optimizedBitmap = if (sizedBitmap != null && !sizedBitmap.isRecycled &&
+                        sizedBitmap.config == Bitmap.Config.ARGB_8888 && !sizedBitmap.hasAlpha()
+                    ) {
+                        val copy565 = runCatching { sizedBitmap.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+                        if (copy565 != null) {
+                            sizedBitmap.recycle()
+                            copy565
+                        } else {
+                            sizedBitmap
+                        }
+                    } else {
+                        sizedBitmap
                     }
 
                     if (optimizedBitmap != null && !optimizedBitmap.isRecycled) {

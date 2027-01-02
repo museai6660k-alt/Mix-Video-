@@ -2300,6 +2300,7 @@ fun VideoPlayerScreen(
             hasPrevious = hasPrevious,
             hasNext = hasNext,
             controlsVisible = controlsVisible && !isVideoEnded && !isGestureActive && !isAnyPrimaryOverlayOpen,
+            snapHidden = isAnyPrimaryOverlayOpen,
             seekSeconds = seekSeconds,
             showScreenshotButton = true,
             isCapturingScreenshot = isCapturingScreenshot,

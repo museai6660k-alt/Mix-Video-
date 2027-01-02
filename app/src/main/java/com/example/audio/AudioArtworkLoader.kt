@@ -235,7 +235,7 @@ object AudioArtworkLoader {
 
             val options = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSize)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
         } catch (_: OutOfMemoryError) {
@@ -255,7 +255,7 @@ object AudioArtworkLoader {
 
             val options = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSize)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
             context.contentResolver.openInputStream(uri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, options)
@@ -279,13 +279,26 @@ object AudioArtworkLoader {
     /**
      * Produces a crisp square bitmap of [sizePx] x [sizePx] by center-cropping the source image
      * first so portrait and landscape covers are NEVER stretched or distorted.
+     * Uses RGB_565 for opaque artwork to halve RAM footprint and double effective cache capacity.
      */
     internal fun centerCropSquareBitmap(source: Bitmap, sizePx: Int = TARGET_ARTWORK_SIZE_PX): Bitmap {
         val srcW = source.width
         val srcH = source.height
         if (srcW <= 0 || srcH <= 0) return getOrCreateDefaultArtwork()
-        if (srcW == sizePx && srcH == sizePx && source.config == Bitmap.Config.ARGB_8888) {
-            return source
+
+        // Guard API 26+ HARDWARE bitmaps before drawing onto a software Canvas
+        val drawableSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            source.config == Bitmap.Config.HARDWARE
+        ) {
+            source.copy(if (source.hasAlpha()) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565, false)
+                ?: return getOrCreateDefaultArtwork()
+        } else {
+            source
+        }
+
+        val targetConfig = if (drawableSource.hasAlpha()) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        if (srcW == sizePx && srcH == sizePx && drawableSource.config == targetConfig) {
+            return drawableSource
         }
 
         val cropSize = min(srcW, srcH)
@@ -294,10 +307,13 @@ object AudioArtworkLoader {
         val srcRect = Rect(left, top, left + cropSize, top + cropSize)
         val dstRect = Rect(0, 0, sizePx, sizePx)
 
-        val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val output = Bitmap.createBitmap(sizePx, sizePx, targetConfig)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-        canvas.drawBitmap(source, srcRect, dstRect, paint)
+        canvas.drawBitmap(drawableSource, srcRect, dstRect, paint)
+        if (drawableSource !== source) {
+            runCatching { drawableSource.recycle() }
+        }
         return output
     }
 

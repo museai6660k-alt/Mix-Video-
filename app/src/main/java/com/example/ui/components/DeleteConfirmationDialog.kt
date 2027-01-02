@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -17,10 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +60,7 @@ import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.panel3DEnter
 import com.example.ui.theme.press3D
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeleteConfirmationDialog(
     title: String,
@@ -83,10 +85,10 @@ fun DeleteConfirmationDialog(
             val isLandscape = maxWidth > maxHeight
             val density = LocalDensity.current
             val layoutDirection = LocalLayoutDirection.current
-            val navRight = with(density) { WindowInsets.navigationBars.getRight(density, layoutDirection).toDp() }
+            val navRight = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getRight(density, layoutDirection).toDp() }
             val cutoutRight = with(density) { WindowInsets.displayCutout.getRight(density, layoutDirection).toDp() }
-            val topInset = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
-            val bottomInset = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+            val topInset = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(density).toDp() }
+            val bottomInset = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getBottom(density).toDp() }
 
             if (!isLandscape) {
                 Box(
@@ -124,7 +126,6 @@ fun DeleteConfirmationDialog(
             Box(
                 modifier = cardModifier
                     .panel3DEnter()
-                    .shadow(12.dp, shape, ambientColor = Color.Black)
                     .clip(shape)
                     .background(PlayerPanelBackgroundColor)
                     .background(PlayerPanelGlassSheen)
